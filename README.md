@@ -1,50 +1,47 @@
-# ![rsdeseq2](docs/rsdeseq2.svg)
+# [![rsdeseq2](docs/rsdeseq2.svg)](https://denisdemin.com/software/rsdeseq2/)
 
-**DESeq2-compatible differential expression in Rust.** Analyze RNA-seq counts
-from the command line, a Rust application, or R. The CLI and Rust library
-run without R or DESeq2.
+**DESeq2-compatible RNA-seq differential expression in Rust** by [Denis Demin](https://denisdemin.com/)<br>
+The CLI and Rust library run without R or DESeq2. The R package wraps the same engine.
 
-[CLI guide](docs/cli.md) · [Rust API](https://docs.rs/rsdeseq2) ·
-[R guide](docs/r-wrapper.md) · [Examples](#compare-treated-and-control-samples) ·
-[Compatibility](docs/compatibility.md) · [Benchmarks](#release-build-benchmark)
+[![Download](docs/download.svg)](https://github.com/deminden/rsdeseq2/releases/latest)
+[![Docs](docs/guides.svg)](docs/README.md)
+[![Project site](docs/site.svg)](https://denisdemin.com/software/rsdeseq2/)
 
 ## Installation
 
-[Download the CLI for Linux, macOS, or Windows](https://github.com/deminden/rsdeseq2/releases)
-or install from [crates.io](https://crates.io/crates/rsdeseq2) with
-**Rust 1.96.0 or newer** and Cargo.
+[Download a binary](https://github.com/deminden/rsdeseq2/releases/latest) for Linux, macOS, or Windows.
+Source builds require **Rust 1.96.0+** and Cargo.
 
-### Command line
+**Command line** · [CLI guide](docs/cli.md)
 
 ```sh
 cargo install rsdeseq2 --locked
 ```
 
-### Rust library
+**Rust library** · [crates.io](https://crates.io/crates/rsdeseq2) · [API reference](https://docs.rs/rsdeseq2)
 
 ```sh
 cargo add rsdeseq2
 ```
 
-### R package
+**R package** · [R guide](docs/r-wrapper.md)
 
-With Rust, R, and the native build tools installed, run this from the
-repository root.
+With R and its native build tools installed, run this from the repository root.
 
 ```sh
 R CMD INSTALL r-pkg/rsdeseq2
 ```
 
 <details>
-<summary>Build the CLI or Rust library from a local checkout</summary>
+<summary>Build from a local checkout</summary>
 
-Install the CLI from the repository root.
+From the repository root, install the CLI.
 
 ```sh
 cargo install --path crates/rsdeseq2 --locked
 ```
 
-To use a local copy of the library, run this in your Rust project.
+From your Rust project, add a local copy of the library.
 
 ```sh
 cargo add rsdeseq2 --path /path/to/rsdeseq2/crates/rsdeseq2
@@ -52,25 +49,22 @@ cargo add rsdeseq2 --path /path/to/rsdeseq2/crates/rsdeseq2
 
 </details>
 
-## Compare treated and control samples
+<a name="compare-treated-and-control-samples"></a>
 
-Use the same sample IDs in both files.
+## Treated vs. control
 
-| File | Contents |
-| --- | --- |
-| `counts.tsv` | A `gene` column followed by one column of raw counts per sample |
-| `samples.tsv` | A `sample` column and a `condition` column with values `control` or `treated` |
+- `counts.tsv` — a `gene` column followed by raw counts for each sample.
+- `samples.tsv` — matching `sample` IDs and a `condition` of `control` or `treated`.
 
-Both examples write per-gene log2 fold changes and adjusted p-values to
-`differential_expression.tsv`. Positive log2 fold changes mean higher
-expression in the treated group.
+Both examples write log2 fold changes and adjusted p-values to
+`differential_expression.tsv`. A positive log2 fold change means higher
+expression in treated samples.
 
 <a name="rust"></a>
 <details>
-<summary><strong>Rust</strong> · Compare samples with <code>DeseqBuilder</code></summary>
+<summary><strong>Rust example</strong> · <code>DeseqBuilder</code></summary>
 
-Save this as `src/main.rs` in your Rust project. Run `cargo run` from the
-project directory with both TSV files there.
+Save as `src/main.rs` and run `cargo run` with both TSV files in your project directory.
 
 ```rust
 use rsdeseq2::io::{
@@ -111,17 +105,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Use `DeseqBuilder::run(&Analysis)` to run a full analysis or stop after a
-specific stage. [Analysis API](docs/design/run-entry-point.md) ·
-[Example with a design matrix](crates/rsdeseq2/README.md#rust-usage)
+[Analysis API](docs/design/run-entry-point.md) ·
+[Design matrix example](crates/rsdeseq2/README.md#rust-usage)
 
 </details>
 
 <a name="r"></a>
 <details>
-<summary><strong>R</strong> · Compare samples with <code>rsdeseq2::DESeq</code></summary>
+<summary><strong>R example</strong> · <code>rsdeseq2::DESeq</code></summary>
 
-Run this in the directory containing both TSV files.
+Run in the directory containing both TSV files.
 
 ```r
 counts <- as.matrix(read.delim("counts.tsv", row.names = 1, check.names = FALSE))
@@ -141,37 +134,35 @@ write.table(
 )
 ```
 
-The R package also accepts lists, formulas, and supported `DESeqDataSet`
-inputs. [R usage guide](docs/r-wrapper.md)
+[Supported R inputs](docs/r-wrapper.md#fitting-and-stored-objects)
 
 </details>
 
-For the command-line workflow, see the [CLI guide](docs/cli.md).
+<details>
+<summary>Supported methods and limits</summary>
 
-## Supported workflows
+- Ratio and `poscounts` size factors, or supplied normalization factors.
+- Dispersion estimation, negative-binomial Wald and likelihood-ratio tests,
+  coefficients, contrasts, and adjusted p-values.
+- Cook's distance, outlier replacement and refitting, and independent filtering.
+- VST, rlog, normal shrinkage, and documented `ashr`- and `apeglm`-style workflows.
 
-- **Normalization** with ratio or `poscounts` size factors, or supplied
-  normalization factors.
-- **Differential expression** with dispersion estimation, negative-binomial
-  Wald or likelihood-ratio tests, coefficients, contrasts, and adjusted p-values.
-- **Outlier handling** with Cook's distance diagnostics, count replacement,
-  and refitting. Independent filtering is also available.
-- **Transformations and shrinkage** with VST, rlog, normal shrinkage, and
-  the documented `ashr`- and `apeglm`-style workflows.
+R support covers documented formula terms and selected Bioconductor objects.
+Custom formula functions, `glmGamPoi`, and plotting are outside this scope.
 
-The R package supports selected Bioconductor result objects. Formula
-evaluation covers the documented R-style terms. Custom formula functions,
-`glmGamPoi`, and plotting are outside the supported workflows.
+[Compatibility](docs/compatibility.md) · [Methods by interface](docs/native-supported-contract.md) ·
+[Algorithms](docs/algorithms.md)
 
-[Compatibility guide](docs/compatibility.md) ·
-[Supported methods by interface](docs/native-supported-contract.md)
+</details>
 
 ## Validation and performance
 
-The default mode in rsdeseq2 0.8.0 targets [DESeq2 1.54.0](https://bioconductor.org/packages/3.24/bioc/html/DESeq2.html)
-in Bioconductor 3.24. Across 11 GTEx v8 Kidney Cortex Wald contrasts,
-**no genes changed significance** at adjusted p-value cutoffs of 0.05 or 0.1.
-Missing values matched the independent DESeq2 reference in every result column.
+Across **11 GTEx v8 Kidney Cortex contrasts**, rsdeseq2 0.8.0 and
+[DESeq2 1.54.0](https://bioconductor.org/packages/3.24/bioc/html/DESeq2.html)
+agreed on every significance call at adjusted p-value cutoffs of 0.05 and 0.1.
+
+<details>
+<summary>Precision by result column</summary>
 
 | Result | Maximum absolute difference |
 | --- | ---: |
@@ -180,54 +171,57 @@ Missing values matched the independent DESeq2 reference in every result column.
 | p-value | `2.16e-5` |
 | Adjusted p-value | `4.15e-4` |
 
-The comparison used Compatible mode with the Portable profile. The fits
-estimated normalization and dispersions with Cook's masking, count
-replacement, and independent filtering disabled.
+Missing values matched the independent Bioconductor 3.24 reference in every result column.
 
 [Precision report](docs/reports/precision-deseq2-1.54.0.md) ·
 [Per-contrast measurements](docs/data/precision_1.54.0_compatible.tsv) ·
 [Significance checks](docs/data/precision_1.54.0_significance.tsv)
 
+</details>
+
 ### Release-build benchmark
 
-The 0.8.0 release build ran the same 11 contrasts in Compatible mode on an
-Apple M5. Wall time sums the median time for each contrast across three
-alternating pairs. Peak memory is the highest resident set size recorded
-for any one run.
+![rsdeseq2 0.8.0 on Apple M5. One worker took 34.04 s at 249.59 MiB peak memory. Four workers took 12.12 s at 252.62 MiB.](docs/release-timings.svg)
 
-| Workers | Wall time | Peak memory |
-| ---: | ---: | ---: |
-| 1 | 34.04 s | 249.59 MiB |
-| 4 | 12.12 s | 252.62 MiB |
+[**0.8.0**](docs/releases/0.8.0.md) · Apple M5 · 11 contrasts · [Timings](docs/data/precision_0.8.0_release_timings.tsv)
+
+<details>
+<summary>Benchmark and validation settings</summary>
+
+Both comparisons used Compatible mode with the Portable profile. Wald fits
+estimated normalization and dispersions with Cook's masking, count replacement,
+and independent filtering disabled.
+
+Wall time sums the per-contrast medians from three alternating pairs.
+Peak memory is the highest resident set size across runs.
 
 [Benchmark procedure](docs/benchmarks.md#080-release-build-comparison) ·
-[Raw timings](docs/data/precision_0.8.0_release_timings.tsv)
+[Reproducibility](docs/reproducibility.md)
 
-## Documentation
+</details>
 
-- [All guides](docs/README.md) · [0.8.0 release notes](docs/releases/0.8.0.md)
-- [Algorithms](docs/algorithms.md) · [Benchmarks](docs/benchmarks.md) · [Reproducibility](docs/reproducibility.md)
-- [Development](docs/development.md) · [Contributing](CONTRIBUTING.md) · [Release checklist](docs/release.md)
+## Project and support
 
-## Support and citation
+[Report an issue](https://github.com/deminden/rsdeseq2/issues) with the version,
+command or API call, and input dimensions. For comparisons, include R and DESeq2 versions.
 
-[Report an issue](https://github.com/deminden/rsdeseq2/issues) with the
-rsdeseq2 version, the command or API call, and the input dimensions.
-For differences from DESeq2, include the R and DESeq2 versions.
+[Releases](https://github.com/deminden/rsdeseq2/releases) · [Contributing](CONTRIBUTING.md) ·
+[Development](docs/development.md) · [MIT](LICENSE)
 
-Cite the exact rsdeseq2 release you used. For the statistical method, cite
+<details>
+<summary>Citation and license</summary>
+
+Cite the exact rsdeseq2 release you used. For the method, cite
 Love, Huber, and Anders (2014),
 [Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2](https://doi.org/10.1186/s13059-014-0550-8).
 
-## License
+rsdeseq2 is an independent [MIT-licensed](LICENSE) implementation.
+Its Rust dependencies are available under MIT, the Unlicense, or Zlib across
+all feature combinations. External validation datasets retain their own terms.
 
-rsdeseq2 is an independent implementation released under the [MIT license](LICENSE).
-The [provenance ledger](docs/provenance/ledger.md) records the papers,
-documentation, and black-box R runs behind each source file.
-The [third-party notices](THIRD_PARTY_NOTICES.md) list the published
-coefficients and public-domain tables used by the project.
+[Provenance](docs/provenance/ledger.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) ·
+[Dependency licenses](docs/provenance/dependencies.md)
 
-All [Rust dependencies](docs/provenance/dependencies.md) of the crates, CLI,
-and R package are available under MIT, the Unlicense, or Zlib across all
-feature combinations. The project's `rcompat-collate` crate handles locale
-collation. External validation datasets retain their own terms.
+</details>
+
+[![Rust build status](https://github.com/deminden/rsdeseq2/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/deminden/rsdeseq2/actions/workflows/rust.yml)
