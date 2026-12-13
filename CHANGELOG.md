@@ -4,6 +4,8 @@ Public API and user-visible behaviour changes. Version notes live in [docs/relea
 
 ## Unreleased
 
+- Run `rsdeseq2 wald-batch` to test multiple labeled numeric contrasts from
+  one fit and write a single TSV with separate adjustment per comparison.
 - Stored Rust queries and R's `results()` and `resultsList()` now retain
   Cook's outliers in samples ineligible for replacement. Stored Rust results
   clear dispersion for rows that became all-zero.
