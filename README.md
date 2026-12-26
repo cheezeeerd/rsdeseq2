@@ -16,6 +16,55 @@ genes.** With outlier handling and filtering off, the command line is 10.3×
 faster with 9.0× less memory. On 1,000 samples in two groups it is 6.8×
 faster with one worker and 22.6× faster with four.
 
+## Installation
+
+### Command line
+
+[Download for Linux, macOS or Windows](https://github.com/deminden/rsdeseq2/releases/latest).
+Each release includes a `SHA256SUMS` file to verify the download.
+
+To install with Cargo, use Rust 1.96 or newer:
+
+```sh
+cargo install rsdeseq2 --locked
+```
+
+[CLI guide](docs/cli.md)
+
+### Rust library
+
+```sh
+cargo add rsdeseq2
+```
+
+Use `DeseqBuilder::run(&Analysis)` to run a full analysis or stop after a
+specific stage. [Rust example](crates/rsdeseq2/README.md#rust-usage) ·
+[API reference](https://docs.rs/rsdeseq2)
+
+### R package
+
+The R package is installed from source and compiles its Rust core, so it
+needs Rust 1.96 or newer and a C toolchain (Xcode Command Line Tools on macOS,
+Rtools on Windows). Install the source package attached to the release:
+
+```r
+install.packages(
+  "https://github.com/deminden/rsdeseq2/releases/download/v0.12.0/rsdeseq2_0.12.0.tar.gz",
+  repos = NULL, type = "source"
+)
+```
+
+[R package guide](r-pkg/rsdeseq2/README.md) ·
+[Moving from DESeq2](docs/from-deseq2.md)
+
+### Building from a checkout
+
+```sh
+cargo install --path crates/rsdeseq2 --locked   # command line
+scripts/release/build_r_source.sh .             # R source package
+R CMD INSTALL rsdeseq2_0.12.0.tar.gz
+```
+
 ## Speed and memory
 
 Eleven GTEx v8 kidney cortex contrasts of 56,200 genes each, run one after
@@ -81,52 +130,6 @@ reordered. [Validation](#validation)
 
 [Compatibility guide](docs/compatibility.md) ·
 [Moving from DESeq2](docs/from-deseq2.md)
-
-## Installation
-
-### Command line
-
-```sh
-cargo install rsdeseq2 --locked
-```
-
-This needs Rust 1.96 or newer. Prebuilt binaries for Linux, macOS and
-Windows are attached to each [GitHub release](https://github.com/deminden/rsdeseq2/releases),
-with a `SHA256SUMS` file to check them against. [CLI guide](docs/cli.md)
-
-### Rust library
-
-```sh
-cargo add rsdeseq2
-```
-
-Use `DeseqBuilder::run(&Analysis)` to run a full analysis or stop after a
-specific stage. [Rust example](crates/rsdeseq2/README.md#rust-usage) ·
-[API reference](https://docs.rs/rsdeseq2)
-
-### R package
-
-The R package is installed from source and compiles its Rust core, so it
-needs Rust 1.96 or newer and a C toolchain (Xcode Command Line Tools on macOS,
-Rtools on Windows). Install the source package attached to the release:
-
-```r
-install.packages(
-  "https://github.com/deminden/rsdeseq2/releases/download/v0.12.0/rsdeseq2_0.12.0.tar.gz",
-  repos = NULL, type = "source"
-)
-```
-
-[R package guide](r-pkg/rsdeseq2/README.md) ·
-[Moving from DESeq2](docs/from-deseq2.md)
-
-### Building from a checkout
-
-```sh
-cargo install --path crates/rsdeseq2 --locked   # command line
-scripts/release/build_r_source.sh .             # R source package
-R CMD INSTALL rsdeseq2_0.12.0.tar.gz
-```
 
 ## Compare treated and control samples
 
