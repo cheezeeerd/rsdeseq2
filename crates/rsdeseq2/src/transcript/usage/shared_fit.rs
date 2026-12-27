@@ -360,15 +360,15 @@ fn reduce(
     let score = &mut scratch.score[index * q..(index + 1) * q];
     let means = &scratch.means[index * samples..(index + 1) * samples];
     let block = &mut scratch.block;
+    let (residuals, curvatures) = (&mut scratch.residuals, &mut scratch.curvatures);
+    derivatives(transcript, means, residuals, curvatures);
     border.fill(0.0);
     block.fill(0.0);
     for (row, (score, value)) in score.iter_mut().zip(nuisance).enumerate() {
         *score = -RIDGE * value;
         block[row * q + row] = RIDGE;
     }
-    let (residuals, curvatures) = (&mut scratch.residuals, &mut scratch.curvatures);
-    derivatives(transcript, means, residuals, curvatures);
-    let mut sums = Sums {
+    let sums = Sums {
         information: RIDGE,
         gradient: -RIDGE * fit.shared,
         border,
@@ -376,32 +376,12 @@ fn reduce(
         block,
     };
     match q {
-        1 => sums.add::<1>(effect, residuals, curvatures),
-        2 => sums.add::<2>(effect, residuals, curvatures),
-        3 => sums.add::<3>(effect, residuals, curvatures),
-        4 => sums.add::<4>(effect, residuals, curvatures),
-        _ => sums.add_any(effect, residuals, curvatures),
+        1 => sums.reduce::<1>(effect, residuals, curvatures),
+        2 => sums.reduce::<2>(effect, residuals, curvatures),
+        3 => sums.reduce::<3>(effect, residuals, curvatures),
+        4 => sums.reduce::<4>(effect, residuals, curvatures),
+        _ => sums.reduce_any(effect, residuals, curvatures),
     }
-    let Sums {
-        mut information,
-        mut gradient,
-        ..
-    } = sums;
-    factor(block, q)?;
-    // With A = L L', the products of L^-1 b and L^-1 g give the Schur
-    // complement without a second solve.
-    solve_lower(block, q, border);
-    solve_lower(block, q, score);
-    information -= dot(border, border);
-    gradient -= dot(border, score);
-    let decrement = dot(score, score);
-    solve_upper(block, q, border);
-    solve_upper(block, q, score);
-    Some(Reduced {
-        information,
-        gradient,
-        decrement,
-    })
 }
 
 fn total_objective(
@@ -461,13 +441,13 @@ struct Sums<'a> {
 }
 
 impl Sums<'_> {
-    /// Add all samples for a design with `Q` other coefficients.
-    fn add<const Q: usize>(
-        &mut self,
+    /// Add all samples and eliminate the transcript's own `Q` coefficients.
+    fn reduce<const Q: usize>(
+        self,
         effect: &TestedEffect,
         residuals: &[f64],
         curvatures: &[f64],
-    ) {
+    ) -> Option<Reduced> {
         let (rows, _) = effect.nuisance.as_chunks::<Q>();
         // Local sums stay in registers.
         let (mut information, mut gradient) = (self.information, self.gradient);
@@ -494,15 +474,25 @@ impl Sums<'_> {
                 }
             }
         }
-        (self.information, self.gradient) = (information, gradient);
+        let reduced = eliminate(
+            (information, gradient),
+            block.as_flattened_mut(),
+            Q,
+            &mut border,
+            &mut score,
+        );
         self.border.copy_from_slice(&border);
         self.score.copy_from_slice(&score);
-        for (row, values) in self.block.chunks_exact_mut(Q).zip(&block) {
-            row.copy_from_slice(values);
-        }
+        reduced
     }
 
-    fn add_any(&mut self, effect: &TestedEffect, residuals: &[f64], curvatures: &[f64]) {
+    /// [`Self::reduce`] for any number of coefficients.
+    fn reduce_any(
+        mut self,
+        effect: &TestedEffect,
+        residuals: &[f64],
+        curvatures: &[f64],
+    ) -> Option<Reduced> {
         let q = effect.others;
         for (sample, (&residual, &curvature)) in residuals.iter().zip(curvatures).enumerate() {
             let x = effect.tested[sample];
@@ -518,7 +508,36 @@ impl Sums<'_> {
                 }
             }
         }
+        let sums = (self.information, self.gradient);
+        eliminate(sums, self.block, q, self.border, self.score)
     }
+}
+
+/// Schur complement of a transcript's block, and its solutions for the border
+/// and the score in their place.
+#[inline(always)]
+fn eliminate(
+    (mut information, mut gradient): (f64, f64),
+    block: &mut [f64],
+    q: usize,
+    border: &mut [f64],
+    score: &mut [f64],
+) -> Option<Reduced> {
+    factor(block, q)?;
+    // With A = L L', the products of L^-1 b and L^-1 g give the Schur
+    // complement without a second solve.
+    solve_lower(block, q, border);
+    solve_lower(block, q, score);
+    information -= dot(border, border);
+    gradient -= dot(border, score);
+    let decrement = dot(score, score);
+    solve_upper(block, q, border);
+    solve_upper(block, q, score);
+    Some(Reduced {
+        information,
+        gradient,
+        decrement,
+    })
 }
 
 /// Means of a transcript at the given coefficients.
@@ -653,11 +672,13 @@ fn half_deviance(count: f64, mean: f64, dispersion: f64, size: f64) -> f64 {
         - count * log_ratio
 }
 
+#[inline(always)]
 fn dot(left: &[f64], right: &[f64]) -> f64 {
     left.iter().zip(right).map(|(a, b)| a * b).sum()
 }
 
 /// Cholesky factor of the lower triangle, in place.
+#[inline(always)]
 fn factor(matrix: &mut [f64], size: usize) -> Option<()> {
     for column in 0..size {
         for row in column..size {
@@ -679,6 +700,7 @@ fn factor(matrix: &mut [f64], size: usize) -> Option<()> {
     Some(())
 }
 
+#[inline(always)]
 fn solve_lower(factor: &[f64], size: usize, values: &mut [f64]) {
     for row in 0..size {
         let sum = dot(&factor[row * size..row * size + row], &values[..row]);
@@ -686,6 +708,7 @@ fn solve_lower(factor: &[f64], size: usize, values: &mut [f64]) {
     }
 }
 
+#[inline(always)]
 fn solve_upper(factor: &[f64], size: usize, values: &mut [f64]) {
     for row in (0..size).rev() {
         let sum = (row + 1..size)
