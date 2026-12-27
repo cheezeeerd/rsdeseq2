@@ -468,31 +468,37 @@ impl Sums<'_> {
         residuals: &[f64],
         curvatures: &[f64],
     ) {
-        let (Some(border), Some(score)) = (
-            self.border.first_chunk_mut::<Q>(),
-            self.score.first_chunk_mut::<Q>(),
-        ) else {
-            return;
-        };
         let (rows, _) = effect.nuisance.as_chunks::<Q>();
-        let (block, _) = self.block.as_chunks_mut::<Q>();
+        // Local sums stay in registers.
+        let (mut information, mut gradient) = (self.information, self.gradient);
+        let (mut border, mut score) = ([0.0; Q], [0.0; Q]);
+        let mut block = [[0.0; Q]; Q];
+        border.copy_from_slice(self.border);
+        score.copy_from_slice(self.score);
+        for (target, row) in block.iter_mut().zip(self.block.chunks_exact(Q)) {
+            target.copy_from_slice(row);
+        }
         for (((&residual, &curvature), &x), row) in residuals
             .iter()
             .zip(curvatures)
             .zip(&effect.tested)
             .zip(rows)
         {
-            self.information += curvature * x * x;
-            self.gradient += residual * x;
+            information += curvature * x * x;
+            gradient += residual * x;
             for i in 0..Q {
                 score[i] += residual * row[i];
                 border[i] += curvature * row[i] * x;
-            }
-            for (i, target) in block.iter_mut().enumerate() {
                 for j in 0..=i {
-                    target[j] += curvature * row[i] * row[j];
+                    block[i][j] += curvature * row[i] * row[j];
                 }
             }
+        }
+        (self.information, self.gradient) = (information, gradient);
+        self.border.copy_from_slice(&border);
+        self.score.copy_from_slice(&score);
+        for (row, values) in self.block.chunks_exact_mut(Q).zip(&block) {
+            row.copy_from_slice(values);
         }
     }
 
@@ -527,12 +533,43 @@ fn fill_means(
     let (q, samples) = (effect.others, effect.samples);
     let nuisance = &nuisance[index * q..(index + 1) * q];
     let means = &mut means[index * samples..(index + 1) * samples];
-    for (sample, mean) in means.iter_mut().enumerate() {
-        let row = &effect.nuisance[sample * q..(sample + 1) * q];
-        let predictor = transcripts[index].log_offsets[sample]
-            + effect.tested[sample] * shared
-            + dot(row, nuisance);
-        *mean = predictor.exp_p();
+    let offsets = transcripts[index].log_offsets;
+    match q {
+        1 => predictors::<1>(effect, offsets, shared, nuisance, means),
+        2 => predictors::<2>(effect, offsets, shared, nuisance, means),
+        3 => predictors::<3>(effect, offsets, shared, nuisance, means),
+        4 => predictors::<4>(effect, offsets, shared, nuisance, means),
+        _ => {
+            for (sample, mean) in means.iter_mut().enumerate() {
+                let row = &effect.nuisance[sample * q..(sample + 1) * q];
+                *mean = offsets[sample] + effect.tested[sample] * shared + dot(row, nuisance);
+            }
+        }
+    }
+    for mean in means {
+        *mean = mean.exp_p();
+    }
+}
+
+/// Linear predictors for a design with `Q` other coefficients.
+fn predictors<const Q: usize>(
+    effect: &TestedEffect,
+    offsets: &[f64],
+    shared: f64,
+    nuisance: &[f64],
+    predictors: &mut [f64],
+) {
+    let (rows, _) = effect.nuisance.as_chunks::<Q>();
+    let Some(nuisance) = nuisance.first_chunk::<Q>() else {
+        return;
+    };
+    for (((predictor, offset), x), row) in predictors
+        .iter_mut()
+        .zip(offsets)
+        .zip(&effect.tested)
+        .zip(rows)
+    {
+        *predictor = offset + x * shared + dot(row, nuisance);
     }
 }
 
