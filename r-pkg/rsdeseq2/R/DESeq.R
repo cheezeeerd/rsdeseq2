@@ -106,6 +106,7 @@ DESeq <- function(object,
     modelFrame <- .rsdeseq2_model_frame(formula, data = colData)
     design <- .rsdeseq2_model_matrix(formula, data = modelFrame)
     formulaOffsets <- .rsdeseq2_model_offsets(modelFrame)
+    normalizationFactors <- .rsdeseq2_dataset_length_factors(object, counts, sizeFactors, normalizationFactors)
     prepared <- .rsdeseq2_prepare_normalization(
       object, .rsdeseq2_validate_counts(counts), sizeFactors, normalizationFactors,
       formulaOffsets, explicitSize, explicitFactors)

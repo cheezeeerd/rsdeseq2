@@ -1,3 +1,14 @@
+# rsdeseq2 0.13.0
+
+* `DESeq()`, `vst()`, `varianceStabilizingTransformation()` and `rlog()` now use the
+  average transcript lengths of a dataset from `DESeqDataSetFromTximport()`, as
+  DESeq2 does. Before, they ignored them without a message unless
+  `estimateSizeFactors()` had been called. Rerun such analyses.
+* Transcript-level analysis: `DESeqDataSetFromTranscriptsRust()` divides transcript
+  counts by their quantification uncertainty, and `differentialUsageRust()` tests
+  differential transcript usage. `rtaOverdispersionRust()`,
+  `dividedCountsRust()` and `lengthFactorsRust()` work on matrices.
+
 # rsdeseq2 0.12.0
 
 * `DESeq()` is faster with every design, most of all on large cohorts and with

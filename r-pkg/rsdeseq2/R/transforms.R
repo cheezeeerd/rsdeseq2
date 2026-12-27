@@ -100,7 +100,8 @@
   formulaOffsets <- .rsdeseq2_model_offsets(modelFrame)
 
   sizeFactors <- DESeq2::sizeFactors(object)
-  normalizationFactors <- DESeq2::normalizationFactors(object)
+  normalizationFactors <- .rsdeseq2_dataset_length_factors(
+    object, counts, sizeFactors, DESeq2::normalizationFactors(object))
   weights <- if ("weights" %in% SummarizedExperiment::assayNames(object)) {
     SummarizedExperiment::assay(object, "weights")
   } else {

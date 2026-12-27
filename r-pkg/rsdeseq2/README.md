@@ -36,7 +36,7 @@ the checked source package, `rsdeseq2_<version>.tar.gz`, listed in its
 
 ```r
 install.packages(
-  "https://github.com/deminden/rsdeseq2/releases/download/v0.12.0/rsdeseq2_0.12.0.tar.gz",
+  "https://github.com/deminden/rsdeseq2/releases/download/v0.13.0/rsdeseq2_0.13.0.tar.gz",
   repos = NULL, type = "source"
 )
 ```
@@ -81,6 +81,9 @@ When input is a `DESeqDataSet`, `DESeq()` returns that dataset with fit state
 attached in metadata; matrix and list inputs return `rsdeseq2RustFit`.
 `estimateDispersionsRust()` returns the final per-gene dispersion estimates
 from the same Rust workflow.
+
+For transcript counts with bootstrap or Gibbs samples, see
+[transcript-level analysis](../../docs/transcripts.md).
 
 For `DESeqDataSet` inputs, `vst()` and
 `varianceStabilizingTransformation()` return `DESeqTransform` objects, while
