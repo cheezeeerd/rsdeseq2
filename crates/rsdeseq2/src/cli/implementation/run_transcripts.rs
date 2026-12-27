@@ -105,22 +105,23 @@ pub(super) fn run_transcripts(args: TranscriptsArgs) -> Result<(), DeseqError> {
     let divided = divided_counts(
         &counts,
         &rta.overdispersion,
-        Some(names.clone()),
-        Some(sample_names.clone()),
+        Some(names),
+        Some(sample_names),
     )?;
-    if let Some(path) = &args.overdispersion_output {
-        write_overdispersion_tsv(path, label, &names, &length_statistics(&lengths)?, &rta)?;
+    let (names, sample_names) = (divided.gene_names(), divided.sample_names());
+    if let (Some(path), Some(names)) = (&args.overdispersion_output, names) {
+        write_overdispersion_tsv(path, label, names, &length_statistics(&lengths)?, &rta)?;
     }
     if let Some(path) = &args.normalization_factors_output {
         let factors = length_normalization_factors(&divided, &lengths, args.method.into(), None)?;
-        write_normalization_factors_tsv(path, Some(&names), Some(&sample_names), &factors)?;
+        write_normalization_factors_tsv(path, names, sample_names, &factors)?;
     }
     for (path, values) in [
         (&args.estimated_counts_output, &counts),
         (&args.effective_lengths_output, &lengths),
     ] {
         if let Some(path) = path {
-            write_normalized_counts_tsv(path, Some(&names), Some(&sample_names), values)?;
+            write_normalized_counts_tsv(path, names, sample_names, values)?;
         }
     }
     write_count_matrix_tsv(args.counts_output, &divided)
