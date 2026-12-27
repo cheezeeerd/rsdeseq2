@@ -8,6 +8,7 @@
 //! the shared effect of the others.
 
 mod gene;
+mod kernels;
 mod reparam;
 mod shared_fit;
 mod summary;
@@ -21,7 +22,7 @@ use crate::errors::{
 };
 use crate::glm::GlmInput;
 use crate::matrix::RowMajorMatrix;
-use gene::{GeneOutput, GeneScratch, log_size_factors, test_gene};
+use gene::{GeneOutput, GeneScratch, test_gene};
 use rayon::prelude::*;
 use reparam::TestedEffect;
 
@@ -232,19 +233,11 @@ pub fn differential_usage(
 ) -> Result<UsageResults, DeseqError> {
     validate(input, groups, options)?;
     let effect = TestedEffect::new(input.design, &options.contrast)?;
-    let log_size_factors = log_size_factors(input.glm.offsets);
     let outputs = (0..groups.n_groups())
         .into_par_iter()
         .map_init(GeneScratch::default, |scratch, group| {
             let members = groups.members(group);
-            test_gene(
-                input,
-                &effect,
-                log_size_factors.as_deref(),
-                members,
-                options,
-                scratch,
-            )
+            test_gene(input, &effect, members, options, scratch)
         })
         .collect::<Result<Vec<GeneOutput>, _>>()?;
     summary::assemble(input, groups, outputs)

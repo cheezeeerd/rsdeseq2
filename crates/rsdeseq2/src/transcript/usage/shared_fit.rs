@@ -5,6 +5,7 @@
 //! information matrix couples transcripts only through the shared effect. Its
 //! Schur complement leaves one small system per transcript, and the time per
 //! step grows linearly with their number.
+use super::kernels::{exp_all, exp_m1_all, ln_scale_growth, sum};
 use super::reparam::TestedEffect;
 use crate::numeric::math::ProfileMath;
 
@@ -27,28 +28,96 @@ const LAST_STEP: f64 = 1e-10;
 /// negative up to `r = 1.79`.
 const DOWNHILL_CHANGE: f64 = 1.0;
 
+/// Data of the transcripts of one gene, with the samples in the order of
+/// [`TestedEffect::order`]. One row per transcript.
+#[derive(Default)]
+pub(super) struct GeneData {
+    samples: usize,
+    counts: Vec<f64>,
+    factors: Vec<f64>,
+    weights: Vec<f64>,
+    dispersions: Vec<f64>,
+}
+
 /// One transcript's data.
 #[derive(Clone, Copy)]
-pub(super) struct Transcript<'a> {
-    pub(super) counts: &'a [u32],
-    pub(super) log_offsets: &'a [f64],
-    pub(super) weights: Option<&'a [f64]>,
-    pub(super) dispersion: f64,
+struct Transcript<'a> {
+    counts: &'a [f64],
+    factors: &'a [f64],
+    weights: Option<&'a [f64]>,
+    dispersion: f64,
+}
+
+impl GeneData {
+    pub(super) fn clear(&mut self, samples: usize) {
+        self.samples = samples;
+        for values in [
+            &mut self.counts,
+            &mut self.factors,
+            &mut self.weights,
+            &mut self.dispersions,
+        ] {
+            values.clear();
+        }
+    }
+
+    pub(super) fn push(
+        &mut self,
+        effect: &TestedEffect,
+        counts: &[u32],
+        factors: &[f64],
+        weights: Option<&[f64]>,
+        dispersion: f64,
+    ) {
+        let order = effect.order.iter();
+        self.counts
+            .extend(order.clone().map(|&sample| f64::from(counts[sample])));
+        self.factors
+            .extend(order.clone().map(|&sample| factors[sample]));
+        if let Some(weights) = weights {
+            self.weights.extend(order.map(|&sample| weights[sample]));
+        }
+        self.dispersions.push(dispersion);
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.dispersions.len()
+    }
+
+    fn transcript(&self, index: usize) -> Transcript<'_> {
+        let cells = index * self.samples..(index + 1) * self.samples;
+        Transcript {
+            counts: &self.counts[cells.clone()],
+            factors: &self.factors[cells.clone()],
+            weights: (!self.weights.is_empty()).then(|| &self.weights[cells]),
+            dispersion: self.dispersions[index],
+        }
+    }
 }
 
 /// A transcript's contribution to the Newton step of the shared effect, after
 /// its own coefficients are eliminated.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Reduced {
+struct Reduced {
     information: f64,
     gradient: f64,
     decrement: f64,
 }
 
+/// Coefficients in natural logarithms; `nuisance` has one row per transcript of
+/// the gene, whether active or not.
+#[derive(Clone, Default)]
+pub(super) struct Coefficients {
+    pub(super) shared: f64,
+    pub(super) nuisance: Vec<f64>,
+}
+
 /// Working memory, reused from fit to fit.
 #[derive(Default)]
 pub(super) struct FitScratch {
+    /// Means of the transcripts at the coefficients `at_means`.
     means: Vec<f64>,
+    pub(super) at_means: Coefficients,
     trial_nuisance: Vec<f64>,
     // Per transcript: solutions of its block for the border and the score.
     border: Vec<f64>,
@@ -57,34 +126,31 @@ pub(super) struct FitScratch {
     // Per sample of the transcript in hand.
     residuals: Vec<f64>,
     curvatures: Vec<f64>,
-}
-
-/// Coefficients in natural logarithms; `nuisance` and `losses` have one row
-/// per transcript of the gene, whether active or not.
-pub(super) struct Coefficients<'a> {
-    pub(super) shared: f64,
-    pub(super) nuisance: &'a mut [f64],
+    // Per distinct design row of the transcript in hand.
+    row_values: Vec<f64>,
+    row_curvatures: Vec<f64>,
 }
 
 /// What stays the same in all fits of a gene.
 #[derive(Clone, Copy)]
 pub(super) struct Problem<'a> {
     pub(super) effect: &'a TestedEffect,
-    pub(super) transcripts: &'a [Transcript<'a>],
+    pub(super) data: &'a GeneData,
     pub(super) max_iterations: usize,
 }
 
-/// A converged fit.
+/// A converged fit. Its likelihood is that at [`FitScratch::at_means`] plus
+/// `gain`.
 #[derive(Clone, Copy)]
 pub(super) struct Optimum {
     /// Information about the shared effect.
     pub(super) information: f64,
-    /// Sum of the half deviances of the fitted transcripts, if asked for.
-    pub(super) loss: Option<f64>,
+    /// Log likelihood gained after the last calculation of the means.
+    pub(super) gain: f64,
 }
 
-/// State at the null solution: each transcript's half deviance, and the first
-/// Newton step of the fits that start there.
+/// State at the null solution: the means, and the first Newton step of the
+/// fits that start there.
 ///
 /// Leaving a transcript out does not change the blocks of the others, so all
 /// leave-one-out fits of a gene share these.
@@ -93,49 +159,122 @@ pub(super) struct FirstStep {
     reduced: Vec<Reduced>,
     border: Vec<f64>,
     score: Vec<f64>,
-    /// Half deviance of each transcript at the common solution.
-    pub(super) losses: Vec<f64>,
+    means: Vec<f64>,
+    pub(super) fit: Coefficients,
 }
 
 impl FirstStep {
     pub(super) fn prepare(
         &mut self,
-        effect: &TestedEffect,
-        transcripts: &[Transcript<'_>],
-        fit: &Coefficients<'_>,
+        problem: Problem<'_>,
+        fit: &Coefficients,
         scratch: &mut FitScratch,
     ) -> Option<()> {
-        scratch.resize(effect, transcripts.len());
+        scratch.resize(problem);
         self.reduced.clear();
-        self.losses.clear();
-        for index in 0..transcripts.len() {
-            fill_means(
-                effect,
-                transcripts,
-                index,
-                fit.shared,
-                fit.nuisance,
-                &mut scratch.means,
-            );
-            self.losses
-                .push(loss(effect, &transcripts[index], index, &scratch.means));
-            self.reduced
-                .push(reduce(effect, transcripts, index, fit, scratch)?);
+        for index in 0..problem.data.len() {
+            fill_means(problem, index, fit.shared, &fit.nuisance, scratch);
+            self.reduced.push(reduce(problem, index, fit, scratch)?);
         }
         self.border.clone_from(&scratch.border);
         self.score.clone_from(&scratch.score);
+        self.means.clone_from(&scratch.means);
+        self.fit.shared = fit.shared;
+        self.fit.nuisance.clone_from(&fit.nuisance);
         Some(())
+    }
+
+    /// Log likelihood of a transcript at the coefficients `at` minus that at
+    /// the null solution.
+    ///
+    /// Calculated from the differences of the coefficients, so that it stays
+    /// precise for large counts.
+    pub(super) fn gain(
+        &self,
+        problem: Problem<'_>,
+        index: usize,
+        at: &Coefficients,
+        scratch: &mut GainScratch,
+    ) -> f64 {
+        let Problem { effect, data, .. } = problem;
+        let (q, samples) = (effect.others, effect.samples);
+        let transcript = data.transcript(index);
+        let GainScratch {
+            nuisance,
+            changes,
+            growths,
+            cells,
+            terms,
+        } = scratch;
+        let own = index * q..(index + 1) * q;
+        nuisance.clear();
+        nuisance.extend(
+            at.nuisance[own.clone()]
+                .iter()
+                .zip(&self.fit.nuisance[own])
+                .map(|(new, old)| new - old),
+        );
+        changes.resize(effect.members.len(), 0.0);
+        effect.predictors(at.shared - self.fit.shared, nuisance, changes);
+        growths.clone_from(changes);
+        exp_m1_all(growths);
+        let growths = if changes.len() == samples {
+            &*growths
+        } else {
+            cells.resize(samples, 0.0);
+            for (growth, members) in growths.iter().zip(&effect.members) {
+                cells[members.clone()].fill(*growth);
+            }
+            &*cells
+        };
+        terms.resize(samples, 0.0);
+        let means = &self.means[index * samples..(index + 1) * samples];
+        ln_scale_growth(means, growths, transcript.dispersion, terms);
+        let size = transcript.dispersion.recip();
+        for (change, members) in changes.iter().zip(&effect.members) {
+            let counts = &transcript.counts[members.clone()];
+            for (term, count) in terms[members.clone()].iter_mut().zip(counts) {
+                *term = count * change - (count + size) * *term;
+            }
+        }
+        if let Some(weights) = transcript.weights {
+            for (term, weight) in terms.iter_mut().zip(weights) {
+                *term *= weight;
+            }
+        }
+        sum(terms)
     }
 }
 
+/// Working memory of [`FirstStep::gain`].
+#[derive(Default)]
+pub(super) struct GainScratch {
+    nuisance: Vec<f64>,
+    /// Change of the linear predictor and growth of the mean, for each distinct
+    /// design row.
+    changes: Vec<f64>,
+    growths: Vec<f64>,
+    /// Growths and terms of the samples.
+    cells: Vec<f64>,
+    terms: Vec<f64>,
+}
+
 impl FitScratch {
-    fn resize(&mut self, effect: &TestedEffect, transcripts: usize) {
-        let q = effect.others;
+    fn resize(&mut self, problem: Problem<'_>) {
+        let Problem { effect, data, .. } = problem;
+        let (q, transcripts) = (effect.others, data.len());
         self.means.resize(transcripts * effect.samples, 0.0);
         self.block.resize(q * q, 0.0);
         self.residuals.resize(effect.samples, 0.0);
         self.curvatures.resize(effect.samples, 0.0);
-        for values in [&mut self.trial_nuisance, &mut self.border, &mut self.score] {
+        self.row_values.resize(effect.members.len(), 0.0);
+        self.row_curvatures.resize(effect.members.len(), 0.0);
+        for values in [
+            &mut self.at_means.nuisance,
+            &mut self.trial_nuisance,
+            &mut self.border,
+            &mut self.score,
+        ] {
             values.resize(transcripts * q, 0.0);
         }
     }
@@ -144,47 +283,30 @@ impl FitScratch {
 /// Maximize the likelihood of the `active` transcripts with a shared effect.
 ///
 /// `first` holds the step at the starting values, if it is known. Returns `None`
-/// without convergence.
+/// without convergence. Afterwards the scratch has means close to the solution
+/// and the coefficients they belong to.
 pub(super) fn fit_shared_effect(
     problem: Problem<'_>,
     active: &[usize],
-    fit: &mut Coefficients<'_>,
+    fit: &mut Coefficients,
     first: Option<&FirstStep>,
-    with_loss: bool,
     scratch: &mut FitScratch,
 ) -> Option<Optimum> {
     let Problem {
         effect,
-        transcripts,
         max_iterations,
+        ..
     } = problem;
-    let losses = |scratch: &FitScratch| {
-        active
-            .iter()
-            .map(|&index| loss(effect, &transcripts[index], index, &scratch.means))
-            .sum::<f64>()
-    };
     let q = effect.others;
-    scratch.resize(effect, transcripts.len());
-    match first {
-        Some(first) => {
-            for &index in active {
+    scratch.resize(problem);
+    for &index in active {
+        match first {
+            Some(first) => {
                 let columns = index * q..(index + 1) * q;
                 scratch.border[columns.clone()].copy_from_slice(&first.border[columns.clone()]);
                 scratch.score[columns.clone()].copy_from_slice(&first.score[columns]);
             }
-        }
-        None => {
-            for &index in active {
-                fill_means(
-                    effect,
-                    transcripts,
-                    index,
-                    fit.shared,
-                    fit.nuisance,
-                    &mut scratch.means,
-                );
-            }
+            None => fill_means(problem, index, fit.shared, &fit.nuisance, scratch),
         }
     }
     // Objective at the current coefficients, calculated only for steps that
@@ -195,7 +317,7 @@ pub(super) fn fit_shared_effect(
         for &index in active {
             let part = match first {
                 Some(first) if iteration == 0 => first.reduced[index],
-                _ => reduce(effect, transcripts, index, fit, scratch)?,
+                _ => reduce(problem, index, fit, scratch)?,
             };
             sum.information += part.information;
             sum.gradient += part.gradient;
@@ -210,29 +332,28 @@ pub(super) fn fit_shared_effect(
         // The means belong to the current coefficients unless the step came
         // from the common start.
         if last && (iteration > 0 || first.is_none()) {
-            let before = with_loss.then(|| {
-                active
-                    .iter()
-                    .map(|&index| {
-                        loss(effect, &transcripts[index], index, &scratch.means)
-                            + ridge(fit.shared, &fit.nuisance[index * q..(index + 1) * q])
-                    })
-                    .sum::<f64>()
-            });
-            fit.shared += change;
             let mut penalty = 0.0;
             for &index in active {
                 let columns = index * q..(index + 1) * q;
-                for column in columns.clone() {
-                    fit.nuisance[column] += scratch.score[column] - scratch.border[column] * change;
+                let own = &mut fit.nuisance[columns.clone()];
+                scratch.at_means.nuisance[columns.clone()].copy_from_slice(own);
+                penalty -= ridge(fit.shared, own);
+                for (value, (score, border)) in own.iter_mut().zip(
+                    scratch.score[columns.clone()]
+                        .iter()
+                        .zip(&scratch.border[columns]),
+                ) {
+                    *value += score - border * change;
                 }
-                penalty += ridge(fit.shared, &fit.nuisance[columns]);
+                penalty += ridge(fit.shared + change, own);
             }
+            scratch.at_means.shared = fit.shared;
+            fit.shared += change;
             // The quadratic model gives the gain of a step this small to
             // rounding error, without another pass over the samples.
             return Some(Optimum {
                 information: sum.information,
-                loss: before.map(|before| before - 0.5 * decrement - penalty),
+                gain: 0.5 * decrement + penalty,
             });
         }
         if largest_change(effect, active, change, scratch) <= DOWNHILL_CHANGE {
@@ -241,75 +362,56 @@ pub(super) fn fit_shared_effect(
                 for column in index * q..(index + 1) * q {
                     fit.nuisance[column] += scratch.score[column] - scratch.border[column] * change;
                 }
-                fill_means(
-                    effect,
-                    transcripts,
-                    index,
-                    fit.shared,
-                    fit.nuisance,
-                    &mut scratch.means,
-                );
+                fill_means(problem, index, fit.shared, &fit.nuisance, scratch);
             }
             current = None;
-            if last {
-                return Some(Optimum {
-                    information: sum.information,
-                    loss: with_loss.then(|| losses(scratch)),
-                });
-            }
-            continue;
-        }
-        let start = match current {
-            Some(value) => value,
-            None => total_objective(
-                effect,
-                transcripts,
-                active,
-                fit.shared,
-                fit.nuisance,
-                &mut scratch.means,
-            ),
-        };
-        if !start.is_finite() {
-            return None;
-        }
-        let mut step = 1.0_f64;
-        loop {
-            for &index in active {
-                for column in index * q..(index + 1) * q {
-                    scratch.trial_nuisance[column] = fit.nuisance[column]
-                        + step * (scratch.score[column] - scratch.border[column] * change);
-                }
-            }
-            let shared = fit.shared + step * change;
-            let trial = total_objective(
-                effect,
-                transcripts,
-                active,
-                shared,
-                &scratch.trial_nuisance,
-                &mut scratch.means,
-            );
-            // Near the solution the gain is below the rounding of the sum.
-            let rounding = 1e-13 * start.abs().max(1.0);
-            if trial.is_finite() && (last || trial <= start + rounding) {
-                for &index in active {
-                    let columns = index * q..(index + 1) * q;
-                    fit.nuisance[columns.clone()].copy_from_slice(&scratch.trial_nuisance[columns]);
-                }
-                fit.shared = shared;
-                current = Some(trial);
-                break;
-            }
-            step *= 0.5;
-            if step < 1e-12 {
+        } else {
+            let start = match current {
+                Some(value) => value,
+                None => total_objective(problem, active, fit.shared, &fit.nuisance, scratch),
+            };
+            if !start.is_finite() {
                 return None;
             }
+            let mut trial_nuisance = std::mem::take(&mut scratch.trial_nuisance);
+            let mut step = 1.0_f64;
+            let accepted = loop {
+                for &index in active {
+                    for column in index * q..(index + 1) * q {
+                        trial_nuisance[column] = fit.nuisance[column]
+                            + step * (scratch.score[column] - scratch.border[column] * change);
+                    }
+                }
+                let shared = fit.shared + step * change;
+                let trial = total_objective(problem, active, shared, &trial_nuisance, scratch);
+                // Near the solution the gain is below the rounding of the sum.
+                let rounding = 1e-13 * start.abs().max(1.0);
+                if trial.is_finite() && (last || trial <= start + rounding) {
+                    break Some((shared, trial));
+                }
+                step *= 0.5;
+                if step < 1e-12 {
+                    break None;
+                }
+            };
+            for &index in active {
+                let columns = index * q..(index + 1) * q;
+                fit.nuisance[columns.clone()].copy_from_slice(&trial_nuisance[columns]);
+            }
+            scratch.trial_nuisance = trial_nuisance;
+            let (shared, objective) = accepted?;
+            fit.shared = shared;
+            current = Some(objective);
         }
         if last {
+            scratch.at_means.shared = fit.shared;
+            for &index in active {
+                let columns = index * q..(index + 1) * q;
+                scratch.at_means.nuisance[columns.clone()].copy_from_slice(&fit.nuisance[columns]);
+            }
             return Some(Optimum {
                 information: sum.information,
-                loss: with_loss.then(|| losses(scratch)),
+                gain: 0.0,
             });
         }
     }
@@ -347,21 +449,35 @@ fn largest_change(
 /// Its block `A` and border `b` become the Schur complement `a - b'A^-1 b`.
 /// The solutions for border and score go to the scratch rows of `index`.
 fn reduce(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
+    problem: Problem<'_>,
     index: usize,
-    fit: &Coefficients<'_>,
+    fit: &Coefficients,
     scratch: &mut FitScratch,
 ) -> Option<Reduced> {
+    let Problem { effect, data, .. } = problem;
     let (q, samples) = (effect.others, effect.samples);
-    let transcript = &transcripts[index];
     let nuisance = &fit.nuisance[index * q..(index + 1) * q];
     let border = &mut scratch.border[index * q..(index + 1) * q];
     let score = &mut scratch.score[index * q..(index + 1) * q];
     let means = &scratch.means[index * samples..(index + 1) * samples];
     let block = &mut scratch.block;
-    let (residuals, curvatures) = (&mut scratch.residuals, &mut scratch.curvatures);
-    derivatives(transcript, means, residuals, curvatures);
+    derivatives(
+        data.transcript(index),
+        means,
+        &mut scratch.residuals,
+        &mut scratch.curvatures,
+    );
+    // Samples with the same design row enter the sums below together.
+    let (residuals, curvatures) = (&mut scratch.row_values, &mut scratch.row_curvatures);
+    let (residuals, curvatures) = if effect.members.len() == samples {
+        (&scratch.residuals, &scratch.curvatures)
+    } else {
+        for (row, members) in effect.members.iter().enumerate() {
+            residuals[row] = sum(&scratch.residuals[members.clone()]);
+            curvatures[row] = sum(&scratch.curvatures[members.clone()]);
+        }
+        (&*residuals, &*curvatures)
+    };
     border.fill(0.0);
     block.fill(0.0);
     for (row, (score, value)) in score.iter_mut().zip(nuisance).enumerate() {
@@ -384,49 +500,29 @@ fn reduce(
     }
 }
 
-fn total_objective(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
-    active: &[usize],
-    shared: f64,
-    nuisance: &[f64],
-    means: &mut [f64],
-) -> f64 {
-    active
-        .iter()
-        .map(|&index| objective(effect, transcripts, index, shared, nuisance, means))
-        .sum()
-}
-
 /// Weighted first and negative second derivatives of the log likelihood of each
 /// sample in its linear predictor.
 fn derivatives(
-    transcript: &Transcript<'_>,
+    transcript: Transcript<'_>,
     means: &[f64],
     residuals: &mut [f64],
     curvatures: &mut [f64],
 ) {
     let dispersion = transcript.dispersion;
     let cells = transcript.counts.iter().zip(means);
-    let targets = residuals.iter_mut().zip(curvatures);
-    match transcript.weights {
-        None => {
-            for ((&count, &mean), (residual, curvature)) in cells.zip(targets) {
-                let count = f64::from(count);
-                let scale = 1.0 + dispersion * mean;
-                *residual = (count - mean) / scale;
-                *curvature = (mean / scale) * ((1.0 + dispersion * count) / scale);
-            }
-        }
-        Some(weights) => {
-            for (((&count, &mean), &weight), (residual, curvature)) in
-                cells.zip(weights).zip(targets)
-            {
-                let count = f64::from(count);
-                let scale = 1.0 + dispersion * mean;
-                *residual = weight * (count - mean) / scale;
-                *curvature = weight * (mean / scale) * ((1.0 + dispersion * count) / scale);
-            }
+    for ((&count, &mean), (residual, curvature)) in
+        cells.zip(residuals.iter_mut().zip(curvatures.iter_mut()))
+    {
+        let scale = (1.0 + dispersion * mean).recip();
+        *residual = (count - mean) * scale;
+        *curvature = (mean * scale) * ((1.0 + dispersion * count) * scale);
+    }
+    if let Some(weights) = transcript.weights {
+        for (weight, (residual, curvature)) in
+            weights.iter().zip(residuals.iter_mut().zip(curvatures))
+        {
+            *residual *= weight;
+            *curvature *= weight;
         }
     }
 }
@@ -538,84 +634,75 @@ fn eliminate(
     })
 }
 
-/// Means of a transcript at the given coefficients.
+/// Means of a transcript at the given coefficients. The linear predictors
+/// without offsets stay in `row_curvatures`.
 fn fill_means(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
+    problem: Problem<'_>,
     index: usize,
     shared: f64,
     nuisance: &[f64],
-    means: &mut [f64],
+    scratch: &mut FitScratch,
 ) {
+    let Problem { effect, data, .. } = problem;
     let (q, samples) = (effect.others, effect.samples);
     let nuisance = &nuisance[index * q..(index + 1) * q];
-    let means = &mut means[index * samples..(index + 1) * samples];
-    let offsets = transcripts[index].log_offsets;
-    match q {
-        1 => predictors::<1>(effect, offsets, shared, nuisance, means),
-        2 => predictors::<2>(effect, offsets, shared, nuisance, means),
-        3 => predictors::<3>(effect, offsets, shared, nuisance, means),
-        4 => predictors::<4>(effect, offsets, shared, nuisance, means),
-        _ => {
-            for (sample, mean) in means.iter_mut().enumerate() {
-                let row = &effect.nuisance[sample * q..(sample + 1) * q];
-                *mean = offsets[sample] + effect.tested[sample] * shared + dot(row, nuisance);
-            }
+    let predictors = &mut scratch.row_curvatures;
+    effect.predictors(shared, nuisance, predictors);
+    scratch.row_values.copy_from_slice(predictors);
+    exp_all(&mut scratch.row_values);
+    let means = &mut scratch.means[index * samples..(index + 1) * samples];
+    let factors = data.transcript(index).factors;
+    if effect.members.len() == samples {
+        for ((mean, factor), value) in means.iter_mut().zip(factors).zip(&scratch.row_values) {
+            *mean = factor * value;
         }
+        return;
     }
-    for mean in means {
-        *mean = mean.exp_p();
+    for (value, members) in scratch.row_values.iter().zip(&effect.members) {
+        for (mean, factor) in means[members.clone()]
+            .iter_mut()
+            .zip(&factors[members.clone()])
+        {
+            *mean = factor * value;
+        }
     }
 }
 
-/// Linear predictors for a design with `Q` other coefficients.
-fn predictors<const Q: usize>(
-    effect: &TestedEffect,
-    offsets: &[f64],
+fn total_objective(
+    problem: Problem<'_>,
+    active: &[usize],
     shared: f64,
     nuisance: &[f64],
-    predictors: &mut [f64],
-) {
-    let (rows, _) = effect.nuisance.as_chunks::<Q>();
-    let Some(nuisance) = nuisance.first_chunk::<Q>() else {
-        return;
-    };
-    for (((predictor, offset), x), row) in predictors
-        .iter_mut()
-        .zip(offsets)
-        .zip(&effect.tested)
-        .zip(rows)
-    {
-        *predictor = offset + x * shared + dot(row, nuisance);
-    }
+    scratch: &mut FitScratch,
+) -> f64 {
+    active
+        .iter()
+        .map(|&index| objective(problem, index, shared, nuisance, scratch))
+        .sum()
 }
 
 /// Penalized negative log likelihood of a transcript without the terms that do
 /// not depend on the coefficients; fills its means.
 fn objective(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
+    problem: Problem<'_>,
     index: usize,
     shared: f64,
     nuisance: &[f64],
-    means: &mut [f64],
+    scratch: &mut FitScratch,
 ) -> f64 {
+    fill_means(problem, index, shared, nuisance, scratch);
+    let Problem { effect, data, .. } = problem;
     let (q, samples) = (effect.others, effect.samples);
-    let transcript = &transcripts[index];
-    let nuisance = &nuisance[index * q..(index + 1) * q];
+    let transcript = data.transcript(index);
     let size = transcript.dispersion.recip();
-    let mut total = ridge(shared, nuisance);
-    let means = &mut means[index * samples..(index + 1) * samples];
-    for (sample, mean) in means.iter_mut().enumerate() {
-        let row = &effect.nuisance[sample * q..(sample + 1) * q];
-        let predictor =
-            transcript.log_offsets[sample] + effect.tested[sample] * shared + dot(row, nuisance);
-        *mean = predictor.exp_p();
-        let count = f64::from(transcript.counts[sample]);
-        let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
-        if weight > 0.0 {
-            let term = (count + size) * (transcript.dispersion * *mean).ln_1p_p();
-            total += weight * (term - count * predictor);
+    let means = &scratch.means[index * samples..(index + 1) * samples];
+    let mut total = ridge(shared, &nuisance[index * q..(index + 1) * q]);
+    for (predictor, members) in scratch.row_curvatures.iter().zip(&effect.members) {
+        for cell in members.clone() {
+            let count = transcript.counts[cell];
+            let term = (count + size) * (transcript.dispersion * means[cell]).ln_1p_p();
+            total += transcript.weights.map_or(1.0, |weights| weights[cell])
+                * (term - count * predictor);
         }
     }
     total
@@ -625,49 +712,6 @@ fn objective(
 /// models stay nested.
 fn ridge(shared: f64, nuisance: &[f64]) -> f64 {
     0.5 * RIDGE * (shared * shared + dot(nuisance, nuisance))
-}
-
-/// Half deviance of a transcript at its means.
-fn loss(effect: &TestedEffect, transcript: &Transcript<'_>, index: usize, means: &[f64]) -> f64 {
-    let samples = effect.samples;
-    let means = &means[index * samples..(index + 1) * samples];
-    let (dispersion, size) = (transcript.dispersion, transcript.dispersion.recip());
-    let cells = transcript.counts.iter().zip(means);
-    match transcript.weights {
-        None => cells
-            .map(|(&count, &mean)| half_deviance(f64::from(count), mean, dispersion, size))
-            .sum(),
-        Some(weights) => cells
-            .zip(weights)
-            .map(|((&count, &mean), &weight)| {
-                if weight > 0.0 {
-                    weight * half_deviance(f64::from(count), mean, dispersion, size)
-                } else {
-                    0.0
-                }
-            })
-            .sum(),
-    }
-}
-
-/// Log likelihood of a perfect fit minus that at `mean`; `size` is the inverse
-/// of the dispersion.
-///
-/// Both logarithms are taken of ratios to the perfect fit, so the difference
-/// of two values keeps its precision for large counts.
-#[inline]
-fn half_deviance(count: f64, mean: f64, dispersion: f64, size: f64) -> f64 {
-    if count == 0.0 {
-        return (dispersion * mean).ln_1p_p() / dispersion;
-    }
-    let distance = mean - count;
-    let log_ratio = if mean < 0.5 * count {
-        (mean / count).ln_p()
-    } else {
-        (distance / count).ln_1p_p()
-    };
-    (count + size) * (dispersion * distance / (1.0 + dispersion * count)).ln_1p_p()
-        - count * log_ratio
 }
 
 #[inline(always)]
@@ -721,27 +765,73 @@ mod tests {
     use super::*;
     use crate::glm::nbinom_log_pmf;
 
+    /// Deterministic values in (0, 1).
+    fn values(seed: u64) -> impl FnMut() -> f64 {
+        let mut state = seed;
+        move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as f64 / (1_u64 << 31) as f64
+        }
+    }
+
     #[test]
-    fn half_deviances_are_differences_of_log_likelihoods() {
-        for count in [0_u32, 1, 7, 40, 3000] {
-            for dispersion in [1e-8, 0.02, 0.7, 12.0] {
-                let value = |mean| nbinom_log_pmf(count, mean, dispersion).unwrap();
-                for (a, b) in [(0.2, 3.0), (45.0, 38.0), (3000.0, 3100.0)] {
-                    let expected = value(a) - value(b);
-                    let y = f64::from(count);
-                    let actual = half_deviance(y, b, dispersion, dispersion.recip())
-                        - half_deviance(y, a, dispersion, dispersion.recip());
-                    let scale = value(a).abs().max(value(b).abs()).max(1.0);
-                    // The likelihood itself loses digits at tiny dispersions.
-                    let bound = if dispersion < 1e-6 { 1e-6 } else { 1e-11 };
-                    assert!(
-                        (actual - expected).abs() < bound * scale,
-                        "{count} {dispersion} {a} {b}: {actual} {expected}"
-                    );
-                }
+    fn gains_are_differences_of_log_likelihoods() {
+        const SAMPLES: usize = 9;
+        let rows = (0..SAMPLES)
+            .flat_map(|sample| [1.0, (sample % 2) as f64, (sample % 3) as f64])
+            .collect();
+        let design = crate::design::DesignMatrix::from_row_major(SAMPLES, 3, rows, None).unwrap();
+        let effect = TestedEffect::new(&design, &[0.0, 1.0, 0.0]).unwrap();
+        let mut next = values(5);
+        for dispersion in [1e-5, 0.02, 0.7, 12.0] {
+            let counts = (0..SAMPLES)
+                .map(|_| (next() * 9.0).exp() as u32 - 1)
+                .collect::<Vec<_>>();
+            let factors = (0..SAMPLES).map(|_| 0.5 + next()).collect::<Vec<_>>();
+            let mut data = GeneData::default();
+            data.clear(SAMPLES);
+            data.push(&effect, &counts, &factors, None, dispersion);
+            let problem = Problem {
+                effect: &effect,
+                data: &data,
+                max_iterations: 9,
+            };
+            let mut scratch = FitScratch::default();
+            let mut first = FirstStep::default();
+            let null = Coefficients {
+                shared: 0.3,
+                nuisance: vec![3.0, -0.2],
+            };
+            first.prepare(problem, &null, &mut scratch).unwrap();
+            for shift in [1e-4, 0.1, 1.5] {
+                let at = Coefficients {
+                    shared: 0.3 + shift,
+                    nuisance: vec![3.0 - shift, 0.5 * shift],
+                };
+                let before = scratch.means.clone();
+                fill_means(problem, 0, at.shared, &at.nuisance, &mut scratch);
+                let actual = first.gain(problem, 0, &at, &mut GainScratch::default());
+                let log_likelihood = |means: &[f64]| {
+                    let cells = data.counts.iter().zip(means);
+                    cells
+                        .map(|(&count, &mean)| {
+                            nbinom_log_pmf(count as u32, mean, dispersion).unwrap()
+                        })
+                        .sum::<f64>()
+                };
+                let expected = log_likelihood(&scratch.means) - log_likelihood(&first.means);
+                let scale = log_likelihood(&first.means).abs().max(1.0);
+                // The likelihood itself loses digits at small dispersions.
+                let bound = if dispersion < 1e-3 { 1e-9 } else { 1e-12 };
+                assert!(
+                    (actual - expected).abs() < bound * scale,
+                    "{dispersion} {shift}: {actual} {expected}"
+                );
+                scratch.means = before;
             }
         }
-        assert_eq!(half_deviance(5.0, 5.0, 0.1, 10.0), 0.0);
     }
 
     #[test]
@@ -762,17 +852,6 @@ mod tests {
         assert!(factor(&mut [0.0], 1).is_none());
     }
 
-    /// Deterministic values in (0, 1).
-    fn values(seed: u64) -> impl FnMut() -> f64 {
-        let mut state = seed;
-        move || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1);
-            (state >> 33) as f64 / (1_u64 << 31) as f64
-        }
-    }
-
     #[test]
     fn fixed_and_general_sizes_reduce_alike() {
         const SAMPLES: usize = 12;
@@ -784,6 +863,7 @@ mod tests {
             let mut contrast = vec![0.0; q + 1];
             contrast[0] = 1.0;
             let effect = TestedEffect::new(&design, &contrast).unwrap();
+            assert_eq!(effect.members.len(), SAMPLES);
             let residuals = (0..SAMPLES).map(|_| next() - 0.5).collect::<Vec<_>>();
             let curvatures = (0..SAMPLES).map(|_| next()).collect::<Vec<_>>();
             let run = |fixed: bool| {
