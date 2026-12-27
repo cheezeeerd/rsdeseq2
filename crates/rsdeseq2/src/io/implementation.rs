@@ -23,6 +23,11 @@ pub use write_matrices::*;
 mod write_results;
 pub use write_results::*;
 
+// Transcript overdispersion and usage TSV writers.
+#[path = "implementation/write_transcripts.rs"]
+mod write_transcripts;
+pub use write_transcripts::*;
+
 // Formatting and export validation helpers.
 #[path = "implementation/format_validation.rs"]
 mod format_validation;
@@ -31,6 +36,13 @@ use format_validation::*;
 #[path = "implementation/tsv.rs"]
 mod tsv;
 pub(crate) use tsv::TsvWriter;
+
+// Transcript quantifications.
+#[cfg(feature = "quantification")]
+#[path = "implementation/quant.rs"]
+mod quant;
+#[cfg(feature = "quantification")]
+pub use quant::*;
 
 // Unit tests for I/O helpers.
 #[cfg(test)]

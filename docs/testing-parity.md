@@ -7,6 +7,19 @@ wrapped runs check interface equality.
 
 ## Validation status
 
+### 0.13.0 validation
+
+| Check | Result |
+| --- | --- |
+| Portable golden replay | Compatible and Converged fields identical to 0.12.0's |
+| Quantification overdispersions, five kinds of output | Equal to edgeR 5.0.1's to 3e-15 relative, at transcript and gene level |
+| Expression tests of divided transcript counts with length factors | Equal to DESeq2 1.54.2's on the same counts and lengths, to 1e-5 |
+| Usage statistics | Equal to a 50-digit calculation to 1e-10 and to edgeR's deviance differences within its stopping tolerance, on 48,360 transcripts |
+| Error rates in 90 simulated datasets | False discovery rate at most 0.049 at a nominal 0.05. [Report](reports/transcripts-0.13.0.md) |
+| R interface | Usage statistics equal `glm()` fits of the nested models; tximport datasets give DESeq2's factors and results |
+| Workers and order | Identical with one and four workers; independent of the order of transcripts |
+| Damaged input | 1,400 altered HDF5 files and generated tables give results or errors, never a crash |
+
 ### 0.12.0 validation
 
 | Check | Result |

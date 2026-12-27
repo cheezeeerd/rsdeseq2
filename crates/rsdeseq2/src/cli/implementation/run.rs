@@ -212,6 +212,8 @@ pub(super) fn run_staged(cli: Cli) -> Result<(), DeseqError> {
         Commands::Wald(args) => run_wald::run_wald(args),
         Commands::WaldBatch(args) => run_wald_batch::run_wald_batch(args),
         Commands::Lrt(args) => run_lrt::run_lrt(args),
+        Commands::Transcripts(args) => run_transcripts::run_transcripts(args),
+        Commands::Usage(args) => run_usage::run_usage(args),
     }
 }
 

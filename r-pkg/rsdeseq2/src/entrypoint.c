@@ -34,6 +34,10 @@ extern SEXP rsdeseq2_lrt_pvalues(SEXP, SEXP);
 extern SEXP rsdeseq2_log_result_probabilities(SEXP, SEXP, SEXP);
 extern SEXP rsdeseq2_default_cooks_cutoff(SEXP, SEXP);
 extern SEXP rsdeseq2_bh_adjust(SEXP);
+extern SEXP rsdeseq2_rta_overdispersion(SEXP,SEXP);
+extern SEXP rsdeseq2_divided_counts(SEXP,SEXP);
+extern SEXP rsdeseq2_length_factors(SEXP,SEXP,SEXP);
+extern SEXP rsdeseq2_usage(SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP,SEXP);
 extern SEXP rsdeseq2_independent_filtering(SEXP, SEXP, SEXP, SEXP, SEXP);
 
 extern int rsdeseq2_r_estimate_size_factors(size_t, size_t, const double *, int, const double *, const size_t *, size_t, double *);
@@ -694,6 +698,10 @@ static const R_CallMethodDef call_methods[] = {
     {"rsdeseq2_normalized_counts", (DL_FUNC)&rsdeseq2_normalized_counts, 3},
     {"rsdeseq2_base_mean", (DL_FUNC)&rsdeseq2_base_mean, 3},
     {"rsdeseq2_base_metadata", (DL_FUNC)&rsdeseq2_base_metadata, 4},
+    {"rsdeseq2_rta_overdispersion", (DL_FUNC)&rsdeseq2_rta_overdispersion, 2},
+    {"rsdeseq2_divided_counts", (DL_FUNC)&rsdeseq2_divided_counts, 2},
+    {"rsdeseq2_length_factors", (DL_FUNC)&rsdeseq2_length_factors, 3},
+    {"rsdeseq2_usage", (DL_FUNC)&rsdeseq2_usage, 13},
     {"rsdeseq2_fit", (DL_FUNC)&rsdeseq2_fit, 13},
     {"rsdeseq2_transform", (DL_FUNC)&rsdeseq2_transform, 16},
     {"rsdeseq2_lfc_shrink_normal", (DL_FUNC)&rsdeseq2_lfc_shrink_normal, 11},

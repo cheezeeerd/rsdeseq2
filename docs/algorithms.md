@@ -134,6 +134,15 @@ Benjamini-Hochberg adjustment ranks non-missing p-values, applies
 `p * m / rank`, walks backward with a cumulative minimum, and caps values at
 1. Missing p-values remain missing.
 
+## Transcripts
+
+The quantification overdispersion of a transcript is the pooled Pearson statistic of its
+resamples, moderated with three prior degrees of freedom and never below 1. Counts divided
+by it enter the pipeline below. Usage tests compare a negative-binomial model with one
+shared effect per gene with a model with one effect per transcript, at the final dispersions.
+[Overdispersion and lengths](provenance/specs/transcript_quantification.md)
+· [Usage tests](provenance/specs/transcript_usage.md)
+
 ## Pipeline Order
 
 The differential-expression pipeline is organized in this order:

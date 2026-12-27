@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 11] = [
     "",
     "size-factors",
     "base-mean",
@@ -15,6 +15,8 @@ const COMMANDS: [&str; 9] = [
     "wald",
     "wald-batch",
     "lrt",
+    "transcripts",
+    "usage",
 ];
 
 fn help(command: &str) -> String {

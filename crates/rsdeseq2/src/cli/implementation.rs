@@ -15,6 +15,8 @@ mod paths;
 mod run;
 pub use run::run_cli;
 mod run_lrt;
+mod run_transcripts;
+mod run_usage;
 mod run_wald;
 mod run_wald_batch;
 

@@ -120,6 +120,15 @@ primitive constants. Qualified built-ins avoid masking. Custom calls, multiple
 statements, active bindings, delayed values and unresolved globals fail before
 execution. Saved profiles outside the documented representation are unsupported.
 
+## Transcripts
+
+`DESeqDataSetFromTranscriptsRust()` builds a dataset of divided transcript counts from a
+tximport result with inferential replicates. `differentialUsageRust()` tests usage on a fit.
+[Guide](transcripts.md)
+
+`DESeq()`, `vst()`, `varianceStabilizingTransformation()` and `rlog()` turn an `avgTxLength` assay into
+normalization factors when the dataset has neither size nor normalization factors, as DESeq2 does.
+
 ## Shrinkage
 
 `lfcShrink()` consumes a dataset fitted by `rsdeseq2::DESeq()` and returns

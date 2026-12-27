@@ -26,6 +26,8 @@ mod statistical_options;
 
 #[path = "cli/fit_warnings.rs"]
 mod fit_warnings;
+#[path = "cli/transcripts.rs"]
+mod transcripts;
 #[path = "cli/wald_batch.rs"]
 mod wald_batch;
 

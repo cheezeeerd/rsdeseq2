@@ -15,6 +15,7 @@ calculate statistics or provide a fallback numerical implementation.
 | Stored fits | Input/provenance validation, gene subsets/reordering, replacement-aware later queries and bounded result batches |
 | Transforms | Mean/parametric/local VST, strict fast-VST subsets, blind/design-aware rlog, frozen intercepts and supported saved dispersion curves |
 | Shrinkage | Normal, ashr and apeglm methods within the [supported contract](native-supported-contract.md) |
+| Transcripts | Quantification overdispersion, divided counts, effective-length factors and differential usage from kallisto, Salmon and RSEM output. DESeq2 has no counterpart except for the length factors, which equal its own. [Guide](transcripts.md) |
 | R objects | Matrix/list fits, supported `DESeqDataSet` fits, `DESeqResults` and `DESeqTransform` outputs |
 
 The [CLI guide](cli.md) specifies its numeric file interface. The [R guide](r-wrapper.md)
@@ -146,6 +147,8 @@ R indices are one-based. See [algorithms](algorithms.md) for statistical formula
 - glmGamPoi fitting and a guarantee for every weighted, unstable or local-fit
   design beyond the independently tested branches. Low-level DESeq2 ridge fits
   on rows marked `weightsFail` differ from supported high-level failure handling.
+- Quasi-likelihood F tests, Oarfish input, exon and junction counting and
+  equivalence classes.
 - Full R formula/class syntax, custom formula functions and splines.
 - Saved local-dispersion profiles outside the standard one-dimensional quadratic
   Gaussian locfit representation, or closures outside restricted expressions.

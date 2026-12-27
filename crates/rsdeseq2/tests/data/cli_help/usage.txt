@@ -1,0 +1,43 @@
+Test differential transcript usage: whether the transcripts of a gene share one fold change
+
+Usage: rsdeseq2 usage [OPTIONS] --counts <COUNTS> --design <DESIGN> --tx2gene <TX2GENE> --transcript-output <TRANSCRIPT_OUTPUT>
+
+Options:
+  -h, --help  Print help
+
+Inputs:
+      --counts <COUNTS>    Tab-delimited transcript count matrix, such as --counts-output of the transcripts command
+      --design <DESIGN>    Numeric design matrix TSV with sample IDs in the first column
+      --tx2gene <TX2GENE>  TSV with a header, transcripts in the first and their genes in the second column
+
+Normalization:
+      --normalization-factors <NORMALIZATION_FACTORS>
+          Optional gene x sample normalization-factor TSV
+      --size-factors <SIZE_FACTORS>
+          Optional sample-level size-factor TSV
+      --observation-weights <OBSERVATION_WEIGHTS>
+          Optional gene x sample observation-weight TSV
+      --method <METHOD>
+          Size-factor method [default: ratio] [possible values: ratio, poscounts]
+      --geometric-means <GEOMETRIC_MEANS>
+          Optional gene x geometric-mean TSV used for frozen size-factor estimation
+      --control-genes <CONTROL_GENES>
+          Comma-delimited zero-based row indices used to estimate size factors
+      --fit-type <FIT_TYPE>
+          Dispersion trend fit type [default: parametric] [possible values: parametric, local, mean]
+
+Test and contrast:
+      --coefficient <COEFFICIENT>
+          Zero-based coefficient index to test. Defaults to the last column
+      --coefficient-name <COEFFICIENT_NAME>
+          Design coefficient name to test
+      --contrast <CONTRAST>
+          Numeric contrast vector to test, comma-delimited in design-column order
+      --exact-limit <EXACT_LIMIT>
+          Largest number of transcripts of a gene for exact transcript tests; a close approximation is used beyond [default: 10]
+      --precision <PRECISION>
+          Fitting precision of the transcript-level model [default: compatible] [possible values: compatible, converged, deseq2]
+
+Output:
+      --transcript-output <TRANSCRIPT_OUTPUT>  Table with one test per transcript
+      --gene-output <GENE_OUTPUT>              Table with one test per gene

@@ -1,0 +1,41 @@
+step	transcripts	samples	program	seconds	peak_mib
+read and divide	86790	6	rsdeseq2	1.42	89
+read and divide	86790	6	edgeR	5.39	359
+read and divide	86790	6	rsdeseq2	1.38	88
+read and divide	86790	6	edgeR	3.67	355
+read and divide	86790	6	rsdeseq2	1.45	88
+read and divide	86790	6	edgeR	3.65	359
+read and divide	86790	6	rsdeseq2	1.4	89
+read and divide	86790	6	edgeR	3.72	357
+read and divide	86790	6	rsdeseq2	1.53	88
+read and divide	86790	6	edgeR	3.94	357
+usage tests	86790	6	rsdeseq2	1.34	NA
+usage tests	86790	6	edgeR	0.62	NA
+usage tests	86790	6	rsdeseq2	0.4	NA
+usage tests	86790	6	edgeR	0.61	NA
+usage tests	86790	6	rsdeseq2	0.38	NA
+usage tests	86790	6	edgeR	0.59	NA
+usage tests	86790	6	rsdeseq2	0.39	NA
+usage tests	86790	6	edgeR	0.6	NA
+usage tests	86790	6	rsdeseq2	0.39	NA
+usage tests	86790	6	edgeR	0.61	NA
+usage tests	86790	24	rsdeseq2	1.03	NA
+usage tests	86790	24	edgeR	1.46	NA
+usage tests	86790	24	rsdeseq2	1.01	NA
+usage tests	86790	24	edgeR	1.49	NA
+usage tests	86790	24	rsdeseq2	1.04	NA
+usage tests	86790	24	edgeR	1.45	NA
+usage tests	86790	24	rsdeseq2	1.04	NA
+usage tests	86790	24	edgeR	1.44	NA
+usage tests	86790	24	rsdeseq2	1.07	NA
+usage tests	86790	24	edgeR	1.46	NA
+usage tests	86790	100	rsdeseq2	3.76	NA
+usage tests	86790	100	edgeR	5.24	NA
+usage tests	86790	100	rsdeseq2	3.96	NA
+usage tests	86790	100	edgeR	5.15	NA
+usage tests	86790	100	rsdeseq2	3.71	NA
+usage tests	86790	100	edgeR	4.91	NA
+usage tests	86790	100	rsdeseq2	3.76	NA
+usage tests	86790	100	edgeR	5	NA
+usage tests	86790	100	rsdeseq2	3.66	NA
+usage tests	86790	100	edgeR	5.01	NA

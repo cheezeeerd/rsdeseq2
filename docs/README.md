@@ -1,11 +1,12 @@
 # Documentation
 
-These guides describe the workflows and validation of rsdeseq2 0.12.0.
+These guides describe the workflows and validation of rsdeseq2 0.13.0.
 
 | Task | Guide |
 | --- | --- |
 | Run file-based analysis | [CLI](cli.md) |
 | Use R fits, results, transforms and shrinkage | [R wrapper](r-wrapper.md) |
+| Analyse transcript expression and usage | [Transcripts](transcripts.md) |
 | Move an R script from DESeq2 | [Moving from DESeq2](from-deseq2.md) |
 | Check supported methods and limits | [Compatibility](compatibility.md), [numerical ownership contract](native-supported-contract.md) |
 | Choose fitting precision | [Fitting precision](compatibility.md#fitting-precision) |
@@ -14,7 +15,7 @@ These guides describe the workflows and validation of rsdeseq2 0.12.0.
 | Reproduce data and independent references | [Reproducibility](reproducibility.md) |
 | Run tests or review validation | [Testing and parity](testing-parity.md) |
 | Find implementation and validation references | [Project overview](current-state.md) |
-| Change or package the code | [Development](development.md), [release procedure](release.md), [0.12.0 notes](releases/0.12.0.md) |
+| Change or package the code | [Development](development.md), [release procedure](release.md), [0.13.0 notes](releases/0.13.0.md) |
 
 `data/` contains the raw evidence used by these guides and active validation
 tools. Operational R environment locks live in [`config/r-reference/`](../config/r-reference/).

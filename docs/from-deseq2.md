@@ -31,6 +31,7 @@ other order. A dataset fitted by `DESeq2::DESeq()` cannot be passed to
 | `lfcShrink(dds, coef, type)` | `lfcShrink(dds, coef, type)` | `normal`, `ashr` and `apeglm` run in Rust; ashr and apeglm need not be installed. `coef` takes the names from `resultsNames()`. Not supported: `parallel`, `BPPARAM`, `format`, `saveCols`, `returnList`. |
 | `vst()`, `varianceStabilizingTransformation()`, `rlog()` | same | New: `nproc`. Not supported: `fitType = "glmGamPoi"`. |
 | `DESeq(dds, test = "LRT", reduced = ~ 1)` | same | Unchanged. |
+| `DESeqDataSetFromTximport(txi, ...)` | same, then `DESeq(dds)` | Average transcript lengths become normalization factors, as in DESeq2. For transcripts with resamples, `DESeqDataSetFromTranscriptsRust()` also divides the counts by their quantification uncertainty. [Guide](transcripts.md) |
 | custom functions in the design formula | precomputed numeric model matrix | Formulas may use supported built-in transforms only. |
 
 Unsupported arguments stop with an error naming them; nothing is silently

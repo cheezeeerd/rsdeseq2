@@ -32,7 +32,7 @@ objects <- strsplit(paste(
   "unclass unique unlist unname vector warning which while xor .Call"
 ), " ", fixed = TRUE)[[1L]]
 namespaced <- strsplit(paste(
-  "base::icuGetCollate base::levels base::substitute DESeq2::DESeqResults",
+  "base::icuGetCollate base::levels base::substitute DESeq2::DESeqDataSetFromTximport DESeq2::DESeqResults",
   "DESeq2::DESeqTransform DESeq2::dispersionFunction DESeq2::normalizationFactors DESeq2::sizeFactors",
   "S4Vectors::DataFrame S4Vectors::SimpleList S4Vectors::mcols S4Vectors::metadata",
   "SummarizedExperiment::assay SummarizedExperiment::assayNames SummarizedExperiment::assays",

@@ -302,6 +302,10 @@ mod contrast_zero;
 #[path = "lib/result_policy.rs"]
 mod result_policy;
 
+// Transcript overdispersion, length factors and usage tests.
+#[path = "lib/transcripts.rs"]
+mod transcripts;
+
 mod formula_request;
 mod model_matrix;
 mod row_preparation;

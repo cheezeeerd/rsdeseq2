@@ -1,0 +1,36 @@
+Divide transcript counts of kallisto, Salmon or RSEM by their quantification uncertainty
+
+Usage: rsdeseq2 transcripts [OPTIONS] --counts-output <COUNTS_OUTPUT> <--kallisto <DIR>...|--salmon <DIR>...|--rsem <FILE>...>
+
+Options:
+      --level <LEVEL>    Write transcripts, or sum counts and resamples to genes [default: transcript] [possible values: transcript, gene]
+      --method <METHOD>  Size-factor method for --normalization-factors-output [default: ratio] [possible values: ratio, poscounts]
+  -h, --help             Print help
+
+Inputs:
+      --kallisto <DIR>...
+          Output directories of kallisto or kallistors, one per sample, with bootstraps
+      --salmon <DIR>...
+          Output directories of Salmon, one per sample, with bootstrap or Gibbs samples
+      --rsem <FILE>...
+          RSEM isoforms.results files, one per sample, made with --calc-pme
+      --rsem-gibbs-samples <RSEM_GIBBS_SAMPLES>
+          Number of Gibbs samples RSEM drew (its --gibbs-number-of-samples) [default: 1000]
+      --sample-names <SAMPLE_NAMES>
+          Comma-delimited sample names. Defaults to the directory or file names
+      --tx2gene <TX2GENE>
+          TSV with a header, transcripts in the first and their genes in the second column. Not needed if the transcripts have GENCODE FASTA names
+
+Output:
+      --counts-output <COUNTS_OUTPUT>
+          Counts divided by their overdispersion and rounded: --counts of the other commands
+      --normalization-factors-output <NORMALIZATION_FACTORS_OUTPUT>
+          Factors for effective length and library size: --normalization-factors of the other commands
+      --overdispersion-output <OVERDISPERSION_OUTPUT>
+          Overdispersion and effective length statistics
+      --estimated-counts-output <ESTIMATED_COUNTS_OUTPUT>
+          Counts as estimated by the quantification program
+      --effective-lengths-output <EFFECTIVE_LENGTHS_OUTPUT>
+          Effective lengths
+      --tx2gene-output <TX2GENE_OUTPUT>
+          Transcripts and genes: --tx2gene of the usage command
