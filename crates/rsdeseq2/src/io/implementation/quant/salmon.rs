@@ -1,5 +1,5 @@
 //! Output directories of Salmon.
-use super::{Columns, Quantification, Resamples, invalid_data, read_columns, read_gzip};
+use super::{Columns, Names, Resamples, Sample, invalid_data, read_columns, read_gzip};
 use crate::errors::DeseqError;
 use crate::transcript::{ResampleKind, ResampleSource};
 use serde_json::Value;
@@ -15,15 +15,15 @@ pub(super) struct Draws {
     kind: ResampleKind,
 }
 
-pub(super) fn read(directory: &Path) -> Result<Quantification, DeseqError> {
+pub(super) fn read(directory: &Path) -> Result<Sample, DeseqError> {
     let path = directory.join("quant.sf");
     let columns = ["Name", "Length", "EffectiveLength", "NumReads"];
     let Columns { names, values } = read_columns(&path, &std::fs::read(&path)?, &columns)?;
     let [lengths, effective_lengths, counts] =
         <[Vec<f64>; 3]>::try_from(values).map_err(|_| invalid_data(&path, "missing columns"))?;
     let resamples = find_draws(&directory.join(auxiliary_directory(directory)?), &names)?;
-    Ok(Quantification {
-        transcripts: names,
+    Ok(Sample {
+        names,
         lengths,
         effective_lengths,
         counts,
@@ -47,7 +47,7 @@ fn auxiliary_directory(directory: &Path) -> Result<PathBuf, DeseqError> {
     Ok(recorded.unwrap_or_else(|| PathBuf::from("aux_info")))
 }
 
-fn find_draws(auxiliary: &Path, names: &[String]) -> Result<Option<Draws>, DeseqError> {
+fn find_draws(auxiliary: &Path, names: &Names) -> Result<Option<Draws>, DeseqError> {
     let meta = auxiliary.join("meta_info.json");
     if !meta.is_file() {
         return Ok(None);
@@ -72,7 +72,7 @@ fn find_draws(auxiliary: &Path, names: &[String]) -> Result<Option<Draws>, Deseq
     if order.is_file() {
         let text = read_gzip(&order)?;
         let text = String::from_utf8_lossy(&text);
-        if !text.split_whitespace().eq(names.iter().map(String::as_str)) {
+        if !text.split_whitespace().eq(names.iter()) {
             return Err(invalid_data(
                 &order,
                 "resampled transcripts differ from those of quant.sf",

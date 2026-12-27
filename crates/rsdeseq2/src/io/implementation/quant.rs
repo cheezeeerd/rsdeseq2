@@ -2,6 +2,7 @@
 use crate::errors::{DeseqError, invalid_dimensions, invalid_options};
 use crate::matrix::{RowMajorMatrix, try_alloc_matrix};
 use crate::transcript::{FeatureGroups, ResampleSummary};
+use names::Names;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::io::{self, Read};
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "quant/kallisto.rs"]
 mod kallisto;
+#[path = "quant/names.rs"]
+mod names;
 #[path = "quant/rsem.rs"]
 mod rsem;
 #[path = "quant/salmon.rs"]
@@ -44,6 +47,15 @@ pub struct Quantification {
     resamples: Resamples,
 }
 
+/// A quantification as the readers return it.
+struct Sample {
+    names: Names,
+    lengths: Vec<f64>,
+    effective_lengths: Vec<f64>,
+    counts: Vec<f64>,
+    resamples: Resamples,
+}
+
 #[derive(Debug)]
 enum Resamples {
     None,
@@ -60,25 +72,14 @@ impl Quantification {
     /// Read one sample. Resamples stay on disk until
     /// [`Self::resample_summary`].
     pub fn read(path: &Path, tool: QuantificationTool) -> Result<Self, DeseqError> {
-        let result = match tool {
-            QuantificationTool::Kallisto => kallisto::read(path),
-            QuantificationTool::Salmon => salmon::read(path),
-            QuantificationTool::Rsem { gibbs_samples } => rsem::read(path, gibbs_samples),
-        }?;
-        let expected = result.transcripts.len();
-        if expected == 0 {
-            return Err(invalid_data(path, "no transcripts"));
-        }
-        for (context, actual) in [
-            ("transcript lengths", result.lengths.len()),
-            ("effective lengths", result.effective_lengths.len()),
-            ("estimated counts", result.counts.len()),
-        ] {
-            if actual != expected {
-                return Err(invalid_dimensions(context, expected, actual));
-            }
-        }
-        Ok(result)
+        let sample = Sample::read(path, tool)?;
+        Ok(Self {
+            transcripts: sample.names.to_strings(),
+            lengths: sample.lengths,
+            effective_lengths: sample.effective_lengths,
+            counts: sample.counts,
+            resamples: sample.resamples,
+        })
     }
 
     /// Whether the output has bootstrap or Gibbs resamples.
@@ -93,6 +94,30 @@ impl Quantification {
         groups: Option<&FeatureGroups>,
     ) -> Result<Option<ResampleSummary>, DeseqError> {
         self.resamples.summary(groups)
+    }
+}
+
+impl Sample {
+    fn read(path: &Path, tool: QuantificationTool) -> Result<Self, DeseqError> {
+        let result = match tool {
+            QuantificationTool::Kallisto => kallisto::read(path),
+            QuantificationTool::Salmon => salmon::read(path),
+            QuantificationTool::Rsem { gibbs_samples } => rsem::read(path, gibbs_samples),
+        }?;
+        let expected = result.names.len();
+        if expected == 0 {
+            return Err(invalid_data(path, "no transcripts"));
+        }
+        for (context, actual) in [
+            ("transcript lengths", result.lengths.len()),
+            ("effective lengths", result.effective_lengths.len()),
+            ("estimated counts", result.counts.len()),
+        ] {
+            if actual != expected {
+                return Err(invalid_dimensions(context, expected, actual));
+            }
+        }
+        Ok(result)
     }
 }
 
@@ -140,27 +165,26 @@ impl QuantificationSet {
     pub fn read(paths: &[PathBuf], tool: QuantificationTool) -> Result<Self, DeseqError> {
         let mut samples = paths
             .par_iter()
-            .map(|path| Quantification::read(path, tool))
+            .map(|path| Sample::read(path, tool))
             .collect::<Vec<_>>()
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?;
         let Some((first, others)) = samples.split_first_mut() else {
             return Err(invalid_options("at least one quantification is needed"));
         };
-        // One copy of the names is enough, and the columns go once they are in
-        // a matrix.
+        // One copy of the names is enough.
         for (sample, path) in others.iter_mut().zip(&paths[1..]) {
-            if sample.transcripts != first.transcripts {
+            if sample.names != first.names {
                 return Err(invalid_data(
                     path,
                     "its transcripts differ from those of the first sample",
                 ));
             }
-            sample.transcripts = Vec::new();
+            sample.names = Names::default();
         }
-        let transcripts = std::mem::take(&mut first.transcripts);
+        let transcripts = std::mem::take(&mut first.names).to_strings();
         let lengths = std::mem::take(&mut first.lengths);
-        let mut matrix = |column: fn(&mut Quantification) -> &mut Vec<f64>| {
+        let mut matrix = |column: fn(&mut Sample) -> &mut Vec<f64>| {
             let columns = samples
                 .iter_mut()
                 .map(|sample| std::mem::take(column(sample)))
@@ -267,7 +291,7 @@ fn table<'a>(
 
 /// The named columns of a table: the first as text, the others as numbers.
 struct Columns {
-    names: Vec<String>,
+    names: Names,
     values: Vec<Vec<f64>>,
 }
 
@@ -292,7 +316,7 @@ fn read_columns(path: &Path, text: &[u8], columns: &[&str]) -> Result<Columns, D
         wanted[position] = Some(place);
     }
     let lines = text.iter().filter(|&&byte| byte == b'\n').count();
-    let mut names = Vec::with_capacity(lines);
+    let mut names = Names::with_capacity(lines);
     let mut values = (1..columns.len())
         .map(|_| Vec::with_capacity(lines))
         .collect::<Vec<_>>();
@@ -312,7 +336,7 @@ fn read_columns(path: &Path, text: &[u8], columns: &[&str]) -> Result<Columns, D
                 actual: width,
             });
         }
-        names.push(found[0].to_string());
+        names.push(found[0]);
         for (target, field) in values.iter_mut().zip(&found[1..]) {
             let value = field
                 .parse::<f64>()
