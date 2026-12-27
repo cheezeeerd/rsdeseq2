@@ -1,6 +1,8 @@
 //! Usage tests of one gene.
 use super::reparam::TestedEffect;
-use super::shared_fit::{Coefficients, FirstStep, FitScratch, Transcript, fit_shared_effect};
+use super::shared_fit::{
+    Coefficients, FirstStep, FitScratch, Optimum, Problem, Transcript, fit_shared_effect,
+};
 use super::{UsageInput, UsageMethod, UsageOptions, UsageStatus};
 use crate::errors::DeseqError;
 use crate::normalization::Offsets;
@@ -102,6 +104,12 @@ pub(super) fn test_gene(
         ..GeneOutput::default()
     };
 
+    let problem = Problem {
+        effect,
+        transcripts: &transcripts,
+        max_iterations: options.max_iterations,
+    };
+
     // Alternative: each transcript has its own effect.
     own_effects.clear();
     information.clear();
@@ -115,15 +123,7 @@ pub(super) fn test_gene(
             nuisance: &mut own_nuisance[..n * q],
         };
         let mut solve = |fit: &mut Coefficients<'_>| {
-            fit_shared_effect(
-                effect,
-                &transcripts,
-                &[index],
-                fit,
-                None,
-                options.max_iterations,
-                fit_scratch,
-            )
+            fit_shared_effect(problem, &[index], fit, None, true, fit_scratch)
         };
         let mut value = solve(&mut fit);
         if value.is_none() {
@@ -132,12 +132,16 @@ pub(super) fn test_gene(
             fit.nuisance[columns].fill(0.0);
             value = solve(&mut fit);
         }
-        let Some(value) = value else {
+        let Some(Optimum {
+            information: own_information,
+            loss: Some(loss),
+        }) = value
+        else {
             return Ok(not_converged());
         };
         own_effects.push(fit.shared);
-        information.push(value.information);
-        own_losses.push(value.loss);
+        information.push(own_information);
+        own_losses.push(loss);
     }
 
     // Null: all transcripts share the effect. Start at the average weighted
@@ -156,17 +160,7 @@ pub(super) fn test_gene(
         shared: sum / total,
         nuisance,
     };
-    if fit_shared_effect(
-        effect,
-        &transcripts,
-        active,
-        &mut fit,
-        None,
-        options.max_iterations,
-        fit_scratch,
-    )
-    .is_none()
-    {
+    if fit_shared_effect(problem, active, &mut fit, None, false, fit_scratch).is_none() {
         return Ok(not_converged());
     }
     let shared = fit.shared;
@@ -215,19 +209,17 @@ pub(super) fn test_gene(
                 shared,
                 nuisance: others_nuisance,
             };
-            let Some(optimum) = fit_shared_effect(
-                effect,
-                &transcripts,
-                active,
-                &mut others,
-                Some(first),
-                options.max_iterations,
-                fit_scratch,
-            ) else {
+            let optimum =
+                fit_shared_effect(problem, active, &mut others, Some(first), true, fit_scratch);
+            let Some(Optimum {
+                loss: Some(others_loss),
+                ..
+            }) = optimum
+            else {
                 return Ok(not_converged());
             };
             let consensus = others.shared;
-            let alternative = optimum.loss + own_losses[index];
+            let alternative = others_loss + own_losses[index];
             push(
                 index,
                 own_effects[index] - consensus,

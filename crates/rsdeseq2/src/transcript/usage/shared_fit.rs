@@ -63,13 +63,21 @@ pub(super) struct Coefficients<'a> {
     pub(super) nuisance: &'a mut [f64],
 }
 
+/// What stays the same in all fits of a gene.
+#[derive(Clone, Copy)]
+pub(super) struct Problem<'a> {
+    pub(super) effect: &'a TestedEffect,
+    pub(super) transcripts: &'a [Transcript<'a>],
+    pub(super) max_iterations: usize,
+}
+
 /// A converged fit.
 #[derive(Clone, Copy)]
 pub(super) struct Optimum {
     /// Information about the shared effect.
     pub(super) information: f64,
-    /// Sum of the half deviances of the fitted transcripts.
-    pub(super) loss: f64,
+    /// Sum of the half deviances of the fitted transcripts, if asked for.
+    pub(super) loss: Option<f64>,
 }
 
 /// State at the null solution: each transcript's half deviance, and the first
@@ -133,14 +141,24 @@ impl FitScratch {
 /// `first` holds the step at the starting values, if it is known. Returns `None`
 /// without convergence.
 pub(super) fn fit_shared_effect(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
+    problem: Problem<'_>,
     active: &[usize],
     fit: &mut Coefficients<'_>,
     first: Option<&FirstStep>,
-    max_iterations: usize,
+    with_loss: bool,
     scratch: &mut FitScratch,
 ) -> Option<Optimum> {
+    let Problem {
+        effect,
+        transcripts,
+        max_iterations,
+    } = problem;
+    let losses = |scratch: &FitScratch| {
+        active
+            .iter()
+            .map(|&index| loss(effect, &transcripts[index], index, &scratch.means))
+            .sum::<f64>()
+    };
     let q = effect.others;
     scratch.resize(effect, transcripts.len());
     match first {
@@ -187,13 +205,15 @@ pub(super) fn fit_shared_effect(
         // The means belong to the current coefficients unless the step came
         // from the common start.
         if last && (iteration > 0 || first.is_none()) {
-            let before = active
-                .iter()
-                .map(|&index| {
-                    loss(effect, &transcripts[index], index, &scratch.means)
-                        + ridge(fit.shared, &fit.nuisance[index * q..(index + 1) * q])
-                })
-                .sum::<f64>();
+            let before = with_loss.then(|| {
+                active
+                    .iter()
+                    .map(|&index| {
+                        loss(effect, &transcripts[index], index, &scratch.means)
+                            + ridge(fit.shared, &fit.nuisance[index * q..(index + 1) * q])
+                    })
+                    .sum::<f64>()
+            });
             fit.shared += change;
             let mut penalty = 0.0;
             for &index in active {
@@ -207,7 +227,7 @@ pub(super) fn fit_shared_effect(
             // rounding error, without another pass over the samples.
             return Some(Optimum {
                 information: sum.information,
-                loss: before - 0.5 * decrement - penalty,
+                loss: before.map(|before| before - 0.5 * decrement - penalty),
             });
         }
         if largest_change(effect, active, change, scratch) <= DOWNHILL_CHANGE {
@@ -227,13 +247,10 @@ pub(super) fn fit_shared_effect(
             }
             current = None;
             if last {
-                return Some(at_means(
-                    effect,
-                    transcripts,
-                    active,
-                    sum.information,
-                    scratch,
-                ));
+                return Some(Optimum {
+                    information: sum.information,
+                    loss: with_loss.then(|| losses(scratch)),
+                });
             }
             continue;
         }
@@ -285,32 +302,13 @@ pub(super) fn fit_shared_effect(
             }
         }
         if last {
-            return Some(at_means(
-                effect,
-                transcripts,
-                active,
-                sum.information,
-                scratch,
-            ));
+            return Some(Optimum {
+                information: sum.information,
+                loss: with_loss.then(|| losses(scratch)),
+            });
         }
     }
     None
-}
-
-fn at_means(
-    effect: &TestedEffect,
-    transcripts: &[Transcript<'_>],
-    active: &[usize],
-    information: f64,
-    scratch: &FitScratch,
-) -> Optimum {
-    let losses = active
-        .iter()
-        .map(|&index| loss(effect, &transcripts[index], index, &scratch.means));
-    Optimum {
-        information,
-        loss: losses.sum(),
-    }
 }
 
 /// Bound on the change of any linear predictor in a full step.
