@@ -60,12 +60,9 @@ pub fn write_count_matrix_tsv(
         counts.n_samples(),
         "sample",
     ))?;
-    for gene in 0..counts.n_genes() {
-        let mut record = Vec::with_capacity(counts.n_samples() + 1);
-        record.push(matrix_row_name(counts.gene_names(), gene, "gene"));
-        record.extend(counts.row_values(gene).iter().map(ToString::to_string));
-        writer.write_record(&record)?;
-    }
+    write_matrix_rows(&mut writer, counts.gene_names(), counts.n_genes(), |gene| {
+        counts.row_values(gene)
+    })?;
     writer.flush()?;
     Ok(())
 }
@@ -99,18 +96,13 @@ pub fn write_normalized_counts_tsv(
         normalized_counts.n_cols(),
         "sample",
     ))?;
-    for gene in 0..normalized_counts.n_rows() {
-        let mut record = Vec::with_capacity(normalized_counts.n_cols() + 1);
-        record.push(matrix_row_name(gene_names, gene, "gene"));
-        record.extend(
-            normalized_counts
-                .row(gene)?
-                .iter()
-                .copied()
-                .map(|value| value.to_string()),
-        );
-        writer.write_record(&record)?;
-    }
+    let columns = normalized_counts.n_cols();
+    write_matrix_rows(
+        &mut writer,
+        gene_names,
+        normalized_counts.n_rows(),
+        |gene| &normalized_counts.as_slice()[gene * columns..(gene + 1) * columns],
+    )?;
     writer.flush()?;
     Ok(())
 }
@@ -144,18 +136,13 @@ pub fn write_normalization_factors_tsv(
         normalization_factors.n_cols(),
         "sample",
     ))?;
-    for gene in 0..normalization_factors.n_rows() {
-        let mut record = Vec::with_capacity(normalization_factors.n_cols() + 1);
-        record.push(matrix_row_name(gene_names, gene, "gene"));
-        record.extend(
-            normalization_factors
-                .row(gene)?
-                .iter()
-                .copied()
-                .map(|value| value.to_string()),
-        );
-        writer.write_record(&record)?;
-    }
+    let columns = normalization_factors.n_cols();
+    write_matrix_rows(
+        &mut writer,
+        gene_names,
+        normalization_factors.n_rows(),
+        |gene| &normalization_factors.as_slice()[gene * columns..(gene + 1) * columns],
+    )?;
     writer.flush()?;
     Ok(())
 }
@@ -516,6 +503,26 @@ pub(super) fn matrix_header(
         (0..n_samples).map(|sample| matrix_sample_name(sample_names, sample, fallback_prefix)),
     );
     header
+}
+
+/// Write one record per row: its name and its values.
+fn write_matrix_rows<'a, T: std::fmt::Display + 'a>(
+    writer: &mut TsvWriter,
+    names: Option<&[String]>,
+    rows: usize,
+    values: impl Fn(usize) -> &'a [T] + Sync,
+) -> std::io::Result<()> {
+    writer.write_rows(rows, |index, _: &mut (), writer| {
+        let mut row = writer.row();
+        match names.and_then(|names| names.get(index)) {
+            Some(name) => row.text(name)?,
+            None => row.text(matrix_row_name(None, index, "gene"))?,
+        }
+        for value in values(index) {
+            row.number(value)?;
+        }
+        row.end()
+    })
 }
 
 pub(super) fn matrix_row_name(

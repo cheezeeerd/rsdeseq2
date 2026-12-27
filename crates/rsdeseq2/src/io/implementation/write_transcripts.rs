@@ -2,10 +2,15 @@
 use super::*;
 use crate::transcript::{FeatureGroups, LengthStatistics, RtaOverdispersion, UsageResults};
 
-fn number(value: Option<f64>) -> String {
-    match value.filter(|value| value.is_finite()) {
-        Some(value) => value.to_string(),
-        None => "NA".to_string(),
+/// A number, or `NA` for a missing or non-finite one.
+struct Number(Option<f64>);
+
+impl std::fmt::Display for Number {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.filter(|value| value.is_finite()) {
+            Some(value) => value.fmt(formatter),
+            None => formatter.write_str("NA"),
+        }
     }
 }
 
@@ -41,14 +46,18 @@ pub fn write_overdispersion_tsv(
         "df",
     ])?;
     writer.write_rows(names.len(), |row, _: &mut (), writer| {
-        writer.write_record([
-            names[row].clone(),
-            number(Some(lengths[row].average)),
-            number(Some(lengths[row].max_to_min)),
-            number(Some(rta.overdispersion[row])),
-            number(rta.raw[row]),
-            rta.df[row].to_string(),
-        ])
+        let mut fields = writer.row();
+        fields.text(&names[row])?;
+        for value in [
+            Some(lengths[row].average),
+            Some(lengths[row].max_to_min),
+            Some(rta.overdispersion[row]),
+            rta.raw[row],
+        ] {
+            fields.number(Number(value))?;
+        }
+        fields.number(rta.df[row])?;
+        fields.end()
     })?;
     writer.flush()?;
     Ok(())
@@ -78,19 +87,24 @@ pub fn write_transcript_usage_tsv(
     writer.write_rows(rows.len(), |index, _: &mut (), writer| {
         let row = &rows[index];
         let gene = row.gene.and_then(|gene| groups.names().get(gene));
-        writer.write_record([
-            matrix_row_name(transcripts, index, "transcript"),
-            gene.map_or_else(|| "NA".to_string(), Clone::clone),
-            number(Some(row.base_mean)),
-            number(row.log2_fold_change),
-            number(row.stat),
-            number(row.pvalue),
-            number(row.padj),
-            row.method
-                .map_or("NA", |method| method.as_str())
-                .to_string(),
-            row.status.as_str().to_string(),
-        ])
+        let mut fields = writer.row();
+        match transcripts {
+            Some(names) => fields.text(&names[index])?,
+            None => fields.text(matrix_row_name(None, index, "transcript"))?,
+        }
+        fields.text(gene.map_or("NA", String::as_str))?;
+        for value in [
+            Some(row.base_mean),
+            row.log2_fold_change,
+            row.stat,
+            row.pvalue,
+            row.padj,
+        ] {
+            fields.number(Number(value))?;
+        }
+        fields.text(row.method.map_or("NA", |method| method.as_str()))?;
+        fields.text(row.status.as_str())?;
+        fields.end()
     })?;
     writer.flush()?;
     Ok(())
@@ -125,18 +139,22 @@ pub fn write_gene_usage_tsv(
     ])?;
     writer.write_rows(rows.len(), |index, _: &mut (), writer| {
         let row = &rows[index];
-        writer.write_record([
-            groups.names()[row.gene].clone(),
-            row.n_transcripts.to_string(),
-            number(row.stat),
-            row.df.map_or_else(|| "NA".to_string(), |df| df.to_string()),
-            number(row.pvalue),
-            number(row.padj),
-            number(row.simes_pvalue),
-            number(row.simes_padj),
-            number(row.bonferroni_pvalue),
-            row.status.as_str().to_string(),
-        ])
+        let mut fields = writer.row();
+        fields.text(&groups.names()[row.gene])?;
+        fields.number(row.n_transcripts)?;
+        fields.number(Number(row.stat))?;
+        fields.number(Number(row.df.map(|df| df as f64)))?;
+        for value in [
+            row.pvalue,
+            row.padj,
+            row.simes_pvalue,
+            row.simes_padj,
+            row.bonferroni_pvalue,
+        ] {
+            fields.number(Number(value))?;
+        }
+        fields.text(row.status.as_str())?;
+        fields.end()
     })?;
     writer.flush()?;
     Ok(())
