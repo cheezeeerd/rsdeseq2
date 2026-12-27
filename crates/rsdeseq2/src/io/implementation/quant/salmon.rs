@@ -1,4 +1,5 @@
 //! Output directories of Salmon.
+use super::inflate::GzipDoubles;
 use super::{Columns, Names, Resamples, Sample, invalid_data, read_columns, read_gzip};
 use crate::errors::DeseqError;
 use crate::transcript::{ResampleKind, ResampleSource};
@@ -101,21 +102,14 @@ impl ResampleSource for Draws {
         &mut self,
         visit: &mut dyn FnMut(&[f64]) -> Result<(), DeseqError>,
     ) -> Result<(), DeseqError> {
-        use std::io::Read;
-        let file = std::io::BufReader::new(std::fs::File::open(&self.path)?);
-        let mut reader = flate2::read::MultiGzDecoder::new(file);
-        let mut bytes = vec![0_u8; 8 * self.transcripts];
+        let failed = |error: std::io::Error| invalid_data(&self.path, &error.to_string());
+        let mut reader = GzipDoubles::open(&self.path).map_err(failed)?;
         let mut values = vec![0.0_f64; self.transcripts];
         for _ in 0..self.count {
-            reader
-                .read_exact(&mut bytes)
-                .map_err(|error| invalid_data(&self.path, &error.to_string()))?;
-            for (value, bytes) in values.iter_mut().zip(bytes.as_chunks::<8>().0) {
-                *value = f64::from_le_bytes(*bytes);
-            }
+            reader.read(&mut values).map_err(failed)?;
             visit(&values)?;
         }
-        if reader.read(&mut bytes[..1])? != 0 {
+        if !reader.at_end().map_err(failed)? {
             return Err(invalid_data(
                 &self.path,
                 "more values than num_bootstraps doubles per transcript",

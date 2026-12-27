@@ -1,4 +1,5 @@
 //! Output directories of kallisto and kallistors.
+use super::inflate::DeflatedDoubles;
 use super::{Columns, Names, Resamples, Sample, invalid_data, read_columns};
 use crate::errors::DeseqError;
 use crate::transcript::{ResampleKind, ResampleSource};
@@ -163,12 +164,17 @@ impl ResampleSource for Bootstraps {
             Location::Hdf5(path) => {
                 let failed = |error: hdf5_pure::Error| invalid_data(path, &error.to_string());
                 let file = File::open(path).map_err(failed)?;
+                let mut reader = DeflatedDoubles::open(path)?;
+                let mut values = vec![0.0; self.transcripts];
                 for index in 0..self.count {
-                    let values = file
+                    let data = file
                         .dataset(&format!("bootstrap/bs{index}"))
-                        .and_then(|data| data.read_f64())
                         .map_err(failed)?;
-                    visit(&values)?;
+                    if reader.read(&data, &mut values)? {
+                        visit(&values)?;
+                    } else {
+                        visit(&data.read_f64().map_err(failed)?)?;
+                    }
                 }
             }
             Location::Tables(directory) => {

@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+#[path = "quant/inflate.rs"]
+mod inflate;
 #[path = "quant/kallisto.rs"]
 mod kallisto;
 #[path = "quant/names.rs"]

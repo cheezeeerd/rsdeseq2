@@ -54,7 +54,7 @@ cli = ["dep:clap", "dep:sha2", "dep:same-file", "quantification"]
 fuzzing = ["cli"]
 # Readers for kallisto, kallistors, Salmon and RSEM output
 # (`rsdeseq2::io::QuantificationSet`): HDF5 and gzip files.
-quantification = ["dep:flate2", "dep:hdf5-pure"]
+quantification = ["dep:fdeflate", "dep:flate2", "dep:hdf5-pure"]
 # Empirical-Bayes shrinkage engines (`rsdeseq2::shrinkage`: ashr- and
 # apeglm-style posteriors). Normal (beta-prior) shrinkage is always available.
 shrinkage = ["dep:rcompat-shrinkage"]
@@ -62,6 +62,7 @@ shrinkage = ["dep:rcompat-shrinkage"]
 [dependencies]
 clap = { workspace = true, optional = true }
 csv-core.workspace = true
+fdeflate = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 hdf5-pure = { workspace = true, optional = true }
 libm.workspace = true
