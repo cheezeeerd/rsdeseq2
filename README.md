@@ -112,7 +112,7 @@ Rtools on Windows). Install the source package attached to the release:
 
 ```r
 install.packages(
-  "https://github.com/deminden/rsdeseq2/releases/download/v0.12.0/rsdeseq2_0.12.0.tar.gz",
+  "https://github.com/deminden/rsdeseq2/releases/download/v0.13.0/rsdeseq2_0.13.0.tar.gz",
   repos = NULL, type = "source"
 )
 ```
@@ -125,7 +125,7 @@ install.packages(
 ```sh
 cargo install --path crates/rsdeseq2 --locked   # command line
 scripts/release/build_r_source.sh .             # R source package
-R CMD INSTALL rsdeseq2_0.12.0.tar.gz
+R CMD INSTALL rsdeseq2_0.13.0.tar.gz
 ```
 
 ## Compare treated and control samples
@@ -221,6 +221,9 @@ For the same workflow from the command line, see the [CLI guide](docs/cli.md).
   `resultsList()`.
 - Apply Cook’s distance diagnostics, outlier replacement and refitting, and
   independent filtering.
+- Test differential transcript expression and usage from kallisto, Salmon or
+  RSEM output, with the counts' quantification uncertainty taken into account.
+  [Transcript-level guide](docs/transcripts.md)
 - Run variance-stabilizing (VST) and regularized log (rlog) transformations,
   or shrink log fold changes with the normal method.
 
@@ -319,7 +322,7 @@ variance, DESeq2's adjusted p-values match rsdeseq2's to 1.71e-6, with
 
 ## Documentation
 
-- [0.12.0 release notes](docs/releases/0.12.0.md)
+- [0.13.0 release notes](docs/releases/0.13.0.md)
 - [Algorithms](docs/algorithms.md)
 - [Benchmarks](docs/benchmarks.md) and [reproducibility](docs/reproducibility.md)
 - [Development guide](docs/development.md) and [release checklist](docs/release.md)

@@ -1,6 +1,6 @@
 # Standalone Rust and R wrapper contract
 
-This inventory maps supported 0.12.0 entry points and options to their Rust
+This inventory maps supported 0.13.0 entry points and options to their Rust
 implementations and independent tests. See [compatibility](compatibility.md)
 for limits and [testing](testing-parity.md) for validation.
 
@@ -12,7 +12,7 @@ marshals buffers. Statistical calculations belong to the standalone Rust core;
 neither interface may select an R arithmetic implementation. Independent R
 calculations belong in reference generators and tests only.
 
-All 25 exports in the current R `NAMESPACE` fall into these groups. Paths in
+All 30 exports in the current R `NAMESPACE` fall into these groups. Paths in
 the numerical-owner column are relative to `crates/rsdeseq2/src/`.
 
 | Public R entry points | Numerical owner | Independent accuracy and interface evidence |
@@ -26,6 +26,7 @@ the numerical-owner column are relative to `crates/rsdeseq2/src/`.
 | `deseq2McolsDiagnosticsRust`, `rsdeseq2DiagnosticSchemaRust` | Shared diagnostics/schema and supplied primitive fit fields | Schema and primitive-route tests. These helpers expose available diagnostics; they do not reconstruct absent fits or implement every Bioconductor metadata convention. |
 | `vst`, `varianceStabilizingTransformation`, `rlog` | `core/implementation/builder/stages/`, `transform/` | Original transform fixtures and integration tests; `check_frozen_local_identity.R` covers eight exact standalone/wrapped cases with R numerical calls blocked. |
 | `lfcShrink` | `glm/beta/`, `shrinkage/`, shared formula/model-matrix construction | Original normal, ashr and apeglm references plus actual workflow/interface checks listed below. No production call to the original shrinkage packages computes the result. |
+| `rtaOverdispersionRust`, `dividedCountsRust`, `lengthFactorsRust`, `DESeqDataSetFromTranscriptsRust`, `differentialUsageRust` | `transcript/` | edgeR and arbitrary-precision references in the Rust tests; `test-transcripts.R` compares with the published formula, DESeq2 and `glm()` |
 
 The R Rust modules under `src/rust/src/lib/` and `formula_request/` are
 transport adapters. They construct the same core options and borrow or import

@@ -2,6 +2,23 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## 0.13.0
+
+- New: transcript-level analysis. `rsdeseq2 transcripts` reads kallisto,
+  kallistors, Salmon and RSEM output, estimates the overdispersion that comes from
+  assigning reads to transcripts, and writes divided counts and normalization factors.
+  `rsdeseq2 usage` tests differential transcript usage. Overdispersions equal
+  edgeR's, and usage statistics equal its deviance differences.
+- New in the library: the `transcript` module, `DeseqFit::differential_usage`,
+  and readers and writers in `io`. The `quantification` feature, part of `cli`,
+  adds the dependencies `hdf5-pure` and `flate2` for reading HDF5 and gzip files.
+- New in R: `DESeqDataSetFromTranscriptsRust()`, `differentialUsageRust()`,
+  `rtaOverdispersionRust()`, `dividedCountsRust()` and `lengthFactorsRust()`.
+- Fixed: R's `DESeq()`, `vst()`, `varianceStabilizingTransformation()` and
+  `rlog()` ignored the average transcript lengths of a tximport dataset unless
+  `estimateSizeFactors()` had been called on it. They now use them as DESeq2 does.
+  Results of such datasets change; all other results are bit-identical.
+
 ## 0.12.0
 
 - Faster at the same results. With one worker, the eleven GTEx contrasts

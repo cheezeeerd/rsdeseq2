@@ -299,6 +299,13 @@ two-column gene/value TSV and `--rlog-prior-variance` runs the frozen-intercept
 rlog transform after fitting the dispersion state, aligning intercept rows by
 gene label.
 
+## Transcripts
+
+`transcripts` reads kallisto, Salmon or RSEM output, estimates each transcript's
+quantification overdispersion, and writes divided counts and normalization factors
+for the other commands. `usage` tests differential transcript usage.
+[Transcript-level guide](transcripts.md)
+
 ## Warnings about the fit
 
 `wald`, `wald-batch` and `lrt` print a warning on standard error when results
