@@ -46,6 +46,8 @@ clap = { version = "4.6.7", features = ["derive"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 csv = "1.4.0"
 csv-core = "0.1.13"
+flate2 = "1.1.11"
+hdf5-pure = "0.48.0"
 libm = "0.2.16"
 proptest = { version = "1", default-features = false, features = ["std"] }
 rayon = "1.12.0"

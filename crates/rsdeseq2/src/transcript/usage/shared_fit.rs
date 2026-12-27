@@ -1,0 +1,481 @@
+//! Fit of several transcripts that share the tested effect.
+//!
+//! With fixed dispersions and a log link the negative-binomial log likelihood
+//! is concave, so Newton steps with halving reach the only maximum. The
+//! information matrix couples transcripts only through the shared effect. Its
+//! Schur complement leaves one small system per transcript, and the time per
+//! step grows linearly with their number.
+use super::reparam::TestedEffect;
+use crate::numeric::math::ProfileMath;
+
+/// Ridge on each log2 coefficient, the one that DESeq2's fits use. It keeps
+/// coefficients finite when all counts of a group are zero.
+const RIDGE: f64 = 1e-6 / (std::f64::consts::LN_2 * std::f64::consts::LN_2);
+
+/// Newton decrement (twice the expected gain in log likelihood) below which
+/// one more full step ends the fit. The error then left is of its square.
+const LAST_STEP: f64 = 1e-10;
+
+/// One transcript's data.
+#[derive(Clone, Copy)]
+pub(super) struct Transcript<'a> {
+    pub(super) counts: &'a [u32],
+    pub(super) log_offsets: &'a [f64],
+    pub(super) weights: Option<&'a [f64]>,
+    pub(super) dispersion: f64,
+}
+
+/// A transcript's contribution to the Newton step of the shared effect, after
+/// its own coefficients are eliminated.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Reduced {
+    information: f64,
+    gradient: f64,
+    decrement: f64,
+}
+
+/// Working memory, reused from fit to fit.
+#[derive(Default)]
+pub(super) struct FitScratch {
+    means: Vec<f64>,
+    trial_nuisance: Vec<f64>,
+    // Per transcript: solutions of its block for the border and the score.
+    border: Vec<f64>,
+    score: Vec<f64>,
+    block: Vec<f64>,
+}
+
+/// Coefficients in natural logarithms; `nuisance` and `losses` have one row
+/// per transcript of the gene, whether active or not.
+pub(super) struct Coefficients<'a> {
+    pub(super) shared: f64,
+    pub(super) nuisance: &'a mut [f64],
+}
+
+/// A converged fit.
+#[derive(Clone, Copy)]
+pub(super) struct Optimum {
+    /// Information about the shared effect.
+    pub(super) information: f64,
+    /// Sum of the half deviances of the fitted transcripts.
+    pub(super) loss: f64,
+}
+
+/// State at the null solution: each transcript's half deviance, and the first
+/// Newton step of the fits that start there.
+///
+/// Leaving a transcript out does not change the blocks of the others, so all
+/// leave-one-out fits of a gene share these.
+#[derive(Default)]
+pub(super) struct FirstStep {
+    reduced: Vec<Reduced>,
+    border: Vec<f64>,
+    score: Vec<f64>,
+    objectives: Vec<f64>,
+    /// Half deviance of each transcript at the common solution.
+    pub(super) losses: Vec<f64>,
+}
+
+impl FirstStep {
+    pub(super) fn prepare(
+        &mut self,
+        effect: &TestedEffect,
+        transcripts: &[Transcript<'_>],
+        fit: &Coefficients<'_>,
+        scratch: &mut FitScratch,
+    ) -> Option<()> {
+        scratch.resize(effect, transcripts.len());
+        self.reduced.clear();
+        self.objectives.clear();
+        self.losses.clear();
+        for index in 0..transcripts.len() {
+            self.objectives.push(objective(
+                effect,
+                transcripts,
+                index,
+                fit.shared,
+                fit.nuisance,
+                &mut scratch.means,
+            ));
+            self.losses
+                .push(loss(effect, &transcripts[index], index, &scratch.means));
+            self.reduced
+                .push(reduce(effect, transcripts, index, fit, scratch)?);
+        }
+        self.border.clone_from(&scratch.border);
+        self.score.clone_from(&scratch.score);
+        Some(())
+    }
+}
+
+impl FitScratch {
+    fn resize(&mut self, effect: &TestedEffect, transcripts: usize) {
+        let q = effect.others;
+        self.means.resize(transcripts * effect.samples, 0.0);
+        self.block.resize(q * q, 0.0);
+        for values in [&mut self.trial_nuisance, &mut self.border, &mut self.score] {
+            values.resize(transcripts * q, 0.0);
+        }
+    }
+}
+
+/// Maximize the likelihood of the `active` transcripts with a shared effect.
+///
+/// `first` holds the step at the starting values, if it is known. Returns `None`
+/// without convergence.
+pub(super) fn fit_shared_effect(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    active: &[usize],
+    fit: &mut Coefficients<'_>,
+    first: Option<&FirstStep>,
+    max_iterations: usize,
+    scratch: &mut FitScratch,
+) -> Option<Optimum> {
+    let q = effect.others;
+    scratch.resize(effect, transcripts.len());
+    let mut current = match first {
+        Some(first) => {
+            for &index in active {
+                let columns = index * q..(index + 1) * q;
+                scratch.border[columns.clone()].copy_from_slice(&first.border[columns.clone()]);
+                scratch.score[columns.clone()].copy_from_slice(&first.score[columns]);
+            }
+            active.iter().map(|&index| first.objectives[index]).sum()
+        }
+        None => total_objective(
+            effect,
+            transcripts,
+            active,
+            fit.shared,
+            fit.nuisance,
+            &mut scratch.means,
+        ),
+    };
+    for iteration in 0..max_iterations {
+        if !current.is_finite() {
+            return None;
+        }
+        let mut sum = Reduced::default();
+        for &index in active {
+            let part = match first {
+                Some(first) if iteration == 0 => first.reduced[index],
+                _ => reduce(effect, transcripts, index, fit, scratch)?,
+            };
+            sum.information += part.information;
+            sum.gradient += part.gradient;
+            sum.decrement += part.decrement;
+        }
+        if sum.information <= 0.0 || !sum.information.is_finite() {
+            return None;
+        }
+        let change = sum.gradient / sum.information;
+        let decrement = sum.decrement + sum.gradient * change;
+        let last = decrement <= LAST_STEP;
+        // The means belong to the current coefficients unless the step came
+        // from the common start.
+        if last && (iteration > 0 || first.is_none()) {
+            let before = active
+                .iter()
+                .map(|&index| {
+                    loss(effect, &transcripts[index], index, &scratch.means)
+                        + ridge(fit.shared, &fit.nuisance[index * q..(index + 1) * q])
+                })
+                .sum::<f64>();
+            fit.shared += change;
+            let mut penalty = 0.0;
+            for &index in active {
+                let columns = index * q..(index + 1) * q;
+                for column in columns.clone() {
+                    fit.nuisance[column] += scratch.score[column] - scratch.border[column] * change;
+                }
+                penalty += ridge(fit.shared, &fit.nuisance[columns]);
+            }
+            // The quadratic model gives the gain of a step this small to
+            // rounding error, without another pass over the samples.
+            return Some(Optimum {
+                information: sum.information,
+                loss: before - 0.5 * decrement - penalty,
+            });
+        }
+        let mut step = 1.0_f64;
+        loop {
+            for &index in active {
+                for column in index * q..(index + 1) * q {
+                    scratch.trial_nuisance[column] = fit.nuisance[column]
+                        + step * (scratch.score[column] - scratch.border[column] * change);
+                }
+            }
+            let shared = fit.shared + step * change;
+            let trial = total_objective(
+                effect,
+                transcripts,
+                active,
+                shared,
+                &scratch.trial_nuisance,
+                &mut scratch.means,
+            );
+            // Near the solution the gain is below the rounding of the sum.
+            let rounding = 1e-13 * current.abs().max(1.0);
+            if trial.is_finite() && (last || trial <= current + rounding) {
+                for &index in active {
+                    let columns = index * q..(index + 1) * q;
+                    fit.nuisance[columns.clone()].copy_from_slice(&scratch.trial_nuisance[columns]);
+                }
+                fit.shared = shared;
+                current = trial;
+                break;
+            }
+            step *= 0.5;
+            if step < 1e-12 {
+                return None;
+            }
+        }
+        if last {
+            let losses = active
+                .iter()
+                .map(|&index| loss(effect, &transcripts[index], index, &scratch.means));
+            return Some(Optimum {
+                information: sum.information,
+                loss: losses.sum(),
+            });
+        }
+    }
+    None
+}
+
+/// Eliminate a transcript's own coefficients from the Newton system.
+///
+/// Its block `A` and border `b` become the Schur complement `a - b'A^-1 b`.
+/// The solutions for border and score go to the scratch rows of `index`.
+fn reduce(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    index: usize,
+    fit: &Coefficients<'_>,
+    scratch: &mut FitScratch,
+) -> Option<Reduced> {
+    let (q, samples) = (effect.others, effect.samples);
+    let transcript = &transcripts[index];
+    let nuisance = &fit.nuisance[index * q..(index + 1) * q];
+    let border = &mut scratch.border[index * q..(index + 1) * q];
+    let score = &mut scratch.score[index * q..(index + 1) * q];
+    let means = &scratch.means[index * samples..(index + 1) * samples];
+    let block = &mut scratch.block;
+    let (mut information, mut gradient) = (RIDGE, -RIDGE * fit.shared);
+    border.fill(0.0);
+    block.fill(0.0);
+    for (row, (score, value)) in score.iter_mut().zip(nuisance).enumerate() {
+        *score = -RIDGE * value;
+        block[row * q + row] = RIDGE;
+    }
+    for (sample, &mean) in means.iter().enumerate() {
+        let count = f64::from(transcript.counts[sample]);
+        let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
+        let scale = 1.0 + transcript.dispersion * mean;
+        let residual = weight * (count - mean) / scale;
+        let curvature = weight * (mean / scale) * ((1.0 + transcript.dispersion * count) / scale);
+        let x = effect.tested[sample];
+        information += curvature * x * x;
+        gradient += residual * x;
+        let row = &effect.nuisance[sample * q..(sample + 1) * q];
+        for (i, &left) in row.iter().enumerate() {
+            let weighted = curvature * left;
+            border[i] += weighted * x;
+            score[i] += residual * left;
+            for (target, right) in block[i * q..].iter_mut().zip(&row[..=i]) {
+                *target += weighted * right;
+            }
+        }
+    }
+    factor(block, q)?;
+    // With A = L L', the products of L^-1 b and L^-1 g give the Schur
+    // complement without a second solve.
+    solve_lower(block, q, border);
+    solve_lower(block, q, score);
+    information -= dot(border, border);
+    gradient -= dot(border, score);
+    let decrement = dot(score, score);
+    solve_upper(block, q, border);
+    solve_upper(block, q, score);
+    Some(Reduced {
+        information,
+        gradient,
+        decrement,
+    })
+}
+
+fn total_objective(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    active: &[usize],
+    shared: f64,
+    nuisance: &[f64],
+    means: &mut [f64],
+) -> f64 {
+    active
+        .iter()
+        .map(|&index| objective(effect, transcripts, index, shared, nuisance, means))
+        .sum()
+}
+
+/// Penalized negative log likelihood of a transcript without the terms that do
+/// not depend on the coefficients; fills its means.
+fn objective(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    index: usize,
+    shared: f64,
+    nuisance: &[f64],
+    means: &mut [f64],
+) -> f64 {
+    let (q, samples) = (effect.others, effect.samples);
+    let transcript = &transcripts[index];
+    let nuisance = &nuisance[index * q..(index + 1) * q];
+    let size = transcript.dispersion.recip();
+    let mut total = ridge(shared, nuisance);
+    let means = &mut means[index * samples..(index + 1) * samples];
+    for (sample, mean) in means.iter_mut().enumerate() {
+        let row = &effect.nuisance[sample * q..(sample + 1) * q];
+        let predictor =
+            transcript.log_offsets[sample] + effect.tested[sample] * shared + dot(row, nuisance);
+        *mean = predictor.exp_p();
+        let count = f64::from(transcript.counts[sample]);
+        let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
+        if weight > 0.0 {
+            let term = (count + size) * (transcript.dispersion * *mean).ln_1p_p();
+            total += weight * (term - count * predictor);
+        }
+    }
+    total
+}
+
+/// Each transcript carries the ridge of its effect, shared or not, so that the
+/// models stay nested.
+fn ridge(shared: f64, nuisance: &[f64]) -> f64 {
+    0.5 * RIDGE * (shared * shared + dot(nuisance, nuisance))
+}
+
+/// Half deviance of a transcript at its means.
+fn loss(effect: &TestedEffect, transcript: &Transcript<'_>, index: usize, means: &[f64]) -> f64 {
+    let samples = effect.samples;
+    means[index * samples..(index + 1) * samples]
+        .iter()
+        .enumerate()
+        .map(|(sample, &mean)| {
+            let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
+            if weight > 0.0 {
+                let count = f64::from(transcript.counts[sample]);
+                weight * half_deviance(count, mean, transcript.dispersion)
+            } else {
+                0.0
+            }
+        })
+        .sum()
+}
+
+/// Log likelihood of a perfect fit minus that at `mean`.
+///
+/// Both logarithms are taken of ratios to the perfect fit, so the difference
+/// of two values keeps its precision for large counts.
+pub(super) fn half_deviance(count: f64, mean: f64, dispersion: f64) -> f64 {
+    if count == 0.0 {
+        return (dispersion * mean).ln_1p_p() / dispersion;
+    }
+    let distance = mean - count;
+    let log_ratio = if mean < 0.5 * count {
+        (mean / count).ln_p()
+    } else {
+        (distance / count).ln_1p_p()
+    };
+    (count + dispersion.recip()) * (dispersion * distance / (1.0 + dispersion * count)).ln_1p_p()
+        - count * log_ratio
+}
+
+fn dot(left: &[f64], right: &[f64]) -> f64 {
+    left.iter().zip(right).map(|(a, b)| a * b).sum()
+}
+
+/// Cholesky factor of the lower triangle, in place.
+fn factor(matrix: &mut [f64], size: usize) -> Option<()> {
+    for column in 0..size {
+        for row in column..size {
+            let (upper, lower) = (column * size, row * size);
+            let sum = (0..column)
+                .map(|k| matrix[lower + k] * matrix[upper + k])
+                .sum::<f64>();
+            let value = matrix[lower + column] - sum;
+            matrix[lower + column] = if row == column {
+                if value <= 0.0 || !value.is_finite() {
+                    return None;
+                }
+                value.sqrt()
+            } else {
+                value / matrix[upper + column]
+            };
+        }
+    }
+    Some(())
+}
+
+fn solve_lower(factor: &[f64], size: usize, values: &mut [f64]) {
+    for row in 0..size {
+        let sum = dot(&factor[row * size..row * size + row], &values[..row]);
+        values[row] = (values[row] - sum) / factor[row * size + row];
+    }
+}
+
+fn solve_upper(factor: &[f64], size: usize, values: &mut [f64]) {
+    for row in (0..size).rev() {
+        let sum = (row + 1..size)
+            .map(|k| factor[k * size + row] * values[k])
+            .sum::<f64>();
+        values[row] = (values[row] - sum) / factor[row * size + row];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glm::nbinom_log_pmf;
+
+    #[test]
+    fn half_deviances_are_differences_of_log_likelihoods() {
+        for count in [0_u32, 1, 7, 40, 3000] {
+            for dispersion in [1e-8, 0.02, 0.7, 12.0] {
+                let value = |mean| nbinom_log_pmf(count, mean, dispersion).unwrap();
+                for (a, b) in [(0.2, 3.0), (45.0, 38.0), (3000.0, 3100.0)] {
+                    let expected = value(a) - value(b);
+                    let y = f64::from(count);
+                    let actual = half_deviance(y, b, dispersion) - half_deviance(y, a, dispersion);
+                    let scale = value(a).abs().max(value(b).abs()).max(1.0);
+                    // The likelihood itself loses digits at tiny dispersions.
+                    let bound = if dispersion < 1e-6 { 1e-6 } else { 1e-11 };
+                    assert!(
+                        (actual - expected).abs() < bound * scale,
+                        "{count} {dispersion} {a} {b}: {actual} {expected}"
+                    );
+                }
+            }
+        }
+        assert_eq!(half_deviance(5.0, 5.0, 0.1), 0.0);
+    }
+
+    #[test]
+    fn triangular_solves_invert_the_block() {
+        let mut matrix = [4.0, 0.0, 0.0, 1.0, 3.0, 0.0, 0.5, -1.0, 2.0];
+        factor(&mut matrix, 3).unwrap();
+        let mut values = [1.0, 2.0, 3.0];
+        solve_lower(&matrix, 3, &mut values);
+        solve_upper(&matrix, 3, &mut values);
+        let back = [
+            4.0 * values[0] + values[1] + 0.5 * values[2],
+            values[0] + 3.0 * values[1] - values[2],
+            0.5 * values[0] - values[1] + 2.0 * values[2],
+        ];
+        for (back, expected) in back.iter().zip([1.0, 2.0, 3.0]) {
+            assert!((back - expected).abs() < 1e-14);
+        }
+        assert!(factor(&mut [0.0], 1).is_none());
+    }
+}

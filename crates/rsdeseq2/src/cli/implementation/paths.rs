@@ -116,6 +116,26 @@ impl Commands {
                 inputs.extend(args.contrast.contrast_sample_levels.iter_mut());
                 (inputs, args.outputs.output_paths_mut())
             }
+            Self::Transcripts(args) => {
+                let samples = [&mut args.kallisto, &mut args.salmon, &mut args.rsem];
+                let mut inputs = samples.into_iter().flatten().flatten().collect::<Vec<_>>();
+                inputs.extend(args.tx2gene.iter_mut());
+                let outputs = [
+                    args.overdispersion_output.as_mut(),
+                    args.normalization_factors_output.as_mut(),
+                    args.estimated_counts_output.as_mut(),
+                    args.effective_lengths_output.as_mut(),
+                    args.tx2gene_output.as_mut(),
+                    Some(&mut args.counts_output),
+                ];
+                (inputs, outputs.into_iter().flatten().collect())
+            }
+            Self::Usage(args) => {
+                let mut inputs = vec![&mut args.counts, &mut args.design, &mut args.tx2gene];
+                inputs.extend(args.normalization.input_paths_mut());
+                let outputs = [args.gene_output.as_mut(), Some(&mut args.transcript_output)];
+                (inputs, outputs.into_iter().flatten().collect())
+            }
         }
     }
 }

@@ -33,7 +33,7 @@ def metadata(manifest):
 # manifests,
 # so an offline build against the vendored crates (`cargo vendor` vendors only
 # what Cargo.lock resolves) does not look for them.
-UNUSED_FEATURES = {'rsdeseq2': {'cli'}}
+UNUSED_FEATURES = {'rsdeseq2': {'cli', 'quantification'}}
 
 
 def vendor_manifest(package):

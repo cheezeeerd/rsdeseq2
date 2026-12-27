@@ -735,6 +735,11 @@ trait SizeFactorCounts: Copy + Sync {
     fn row(self, gene: usize) -> impl Iterator<Item = u32>;
     fn at(self, gene: usize, sample: usize) -> u32;
 
+    /// Natural logarithm of a positive count, relative to its cell's factor.
+    fn ln(self, _gene: usize, _sample: usize, count: u32) -> f64 {
+        f64::from(count).ln_p()
+    }
+
     fn row_contains_zero(self, gene: usize) -> bool {
         self.row(gene).any(|count| count == 0)
     }
@@ -777,6 +782,52 @@ impl SizeFactorCounts for CountView<'_> {
     }
 }
 
+/// Counts divided by per-cell factors that leave library size to be estimated.
+#[derive(Clone, Copy)]
+struct ScaledCounts<'a> {
+    counts: &'a CountMatrix,
+    factors: &'a RowMajorMatrix<f64>,
+}
+
+impl SizeFactorCounts for ScaledCounts<'_> {
+    const PARALLEL: bool = true;
+
+    fn n_genes(self) -> usize {
+        self.counts.n_genes()
+    }
+    fn n_samples(self) -> usize {
+        self.counts.n_samples()
+    }
+    fn row(self, gene: usize) -> impl Iterator<Item = u32> {
+        self.counts.row_values(gene).iter().copied()
+    }
+    fn at(self, gene: usize, sample: usize) -> u32 {
+        self.counts.row_values(gene)[sample]
+    }
+    fn ln(self, gene: usize, sample: usize, count: u32) -> f64 {
+        let factor = self.factors.as_slice()[gene * self.counts.n_samples() + sample];
+        (f64::from(count) / factor).ln_p()
+    }
+}
+
+/// Estimate size factors of `counts / factors`, for factors that do not
+/// control for library size, such as relative effective lengths.
+pub(crate) fn estimate_size_factors_beside_factors(
+    counts: &CountMatrix,
+    factors: &RowMajorMatrix<f64>,
+    method: SizeFactorMethod,
+    control_genes: Option<&[usize]>,
+) -> Result<Vec<f64>, DeseqError> {
+    validate_normalization_factors(counts, factors)?;
+    let scaled = ScaledCounts { counts, factors };
+    let log_geo_means = match method {
+        SizeFactorMethod::Ratio => ratio_log_geo_means(scaled)?,
+        // DESeq2 takes the non-zero geometric means of the undivided counts.
+        SizeFactorMethod::PosCounts => poscounts_log_geo_means(counts)?,
+    };
+    estimate_from_log_geo_means(scaled, &log_geo_means, control_genes, false)
+}
+
 fn map_rows<C: SizeFactorCounts, T: Clone + Default + Send>(
     _counts: C,
     rows: usize,
@@ -799,8 +850,9 @@ fn ratio_log_geo_means(counts: impl SizeFactorCounts) -> Result<Vec<f64>, DeseqE
             // compensated sum preserves the same low-order information in
             // portable f64 arithmetic and prevents near-boundary genes
             // from changing optimizer routes through size-factor drift.
+            let logs = counts.row(gene).enumerate();
             let sum =
-                checked_compensated_sum(counts.row(gene).map(|count| f64::from(count).ln_p()))
+                checked_compensated_sum(logs.map(|(sample, count)| counts.ln(gene, sample, count)))
                     .nonfinite_at("ratio geometric mean log sum", Some(gene))?;
             checked::try_div(sum, samples as f64).map_err(|error| DeseqError::NonFiniteValue {
                 context: "ratio geometric mean log mean".to_string(),
@@ -820,8 +872,9 @@ fn poscounts_log_geo_means(counts: impl SizeFactorCounts) -> Result<Vec<f64>, De
             let sum = checked_compensated_sum(
                 counts
                     .row(gene)
-                    .filter(|&count| count > 0)
-                    .map(|count| f64::from(count).ln_p()),
+                    .enumerate()
+                    .filter(|&(_, count)| count > 0)
+                    .map(|(sample, count)| counts.ln(gene, sample, count)),
             )
             .nonfinite_at("poscounts geometric mean log sum", Some(gene))?;
             checked::try_div(sum, samples as f64).map_err(|error| DeseqError::NonFiniteValue {
@@ -877,13 +930,13 @@ fn estimate_from_log_geo_means(
             let count = counts.at(*gene, sample);
             if count > 0 {
                 log_ratios.push(
-                    checked::try_sub(f64::from(count).ln_p(), log_geo_mean).map_err(|error| {
-                        DeseqError::NonFiniteValue {
+                    checked::try_sub(counts.ln(*gene, sample, count), log_geo_mean).map_err(
+                        |error| DeseqError::NonFiniteValue {
                             context: "size-factor log ratio".to_string(),
                             index: Some(*gene),
                             value: error.value,
-                        }
-                    })?,
+                        },
+                    )?,
                 );
             }
         }

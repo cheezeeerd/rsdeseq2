@@ -1,0 +1,6 @@
+# R version 4.6.2 (2026-10-29); DESeq2 1.54.2
+question	value
+ratio: gap to lengths / row geometric mean x size factors of counts / relative lengths, rows rescaled	0
+poscounts: the same gap, geometric means of the non-zero raw counts	0
+50 control genes: the same gap	0
+size factors stored beside the factors	0

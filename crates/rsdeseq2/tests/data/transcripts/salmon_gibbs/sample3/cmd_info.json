@@ -1,0 +1,15 @@
+{
+  "salmon_version": "2.14.0",
+  "index": "index/salmon",
+  "libType": "IU",
+  "output": "quant/salmon_gibbs/sample3",
+  "mates1": [
+    "sim/sample3_1.fastq.gz"
+  ],
+  "mates2": [
+    "sim/sample3_2.fastq.gz"
+  ],
+  "unmatedReads": [],
+  "threads": 1,
+  "sketch": false
+}

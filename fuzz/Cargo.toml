@@ -59,6 +59,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "quantification"
+path = "fuzz_targets/quantification.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "output_transaction"
 path = "fuzz_targets/output_transaction.rs"
 test = false

@@ -1,0 +1,56 @@
+# R version 4.6.2 (2026-10-29); edgeR 5.0.1; limma 4.0.1
+probe	question	value
+kallisto	largest relative gap of Overdispersion to the paper's formula	0
+kallisto	relative gap of the prior	0
+kallisto	transcripts without counts in some sample's resamples	19
+kallisto	transcripts without counts in any resample	1
+kallisto	resample type	bootstrap
+kallisto	gap of divided counts to counts / Overdispersion	0
+kallisto	gap of offset.prior to log(length) minus its row mean	0
+kallisto	gap of AveEffLen to the geometric mean	0
+kallisto	gap of Max2MinEffLen	8.56e-16
+kallisto	gene counts equal sums of transcripts	0
+kallisto	relative gap of gene Overdispersion to the formula on gene sums	0
+kallisto	relative gap of gene lengths (tximport rule) to TPM-weighted means, detected genes	4.69e-16
+kallistors	largest relative gap of Overdispersion to the paper's formula	0
+kallistors	relative gap of the prior	0
+kallistors	transcripts without counts in some sample's resamples	23
+kallistors	transcripts without counts in any resample	1
+kallistors	resample type	bootstrap
+kallistors	gap of divided counts to counts / Overdispersion	0
+kallistors	gap of offset.prior to log(length) minus its row mean	0
+kallistors	gap of AveEffLen to the geometric mean	0
+kallistors	gap of Max2MinEffLen	8.56e-16
+kallistors	gene counts equal sums of transcripts	0
+kallistors	relative gap of gene Overdispersion to the formula on gene sums	0
+kallistors	relative gap of gene lengths (tximport rule) to TPM-weighted means, detected genes	4.69e-16
+salmon_bootstrap	largest relative gap of Overdispersion to the paper's formula	0
+salmon_bootstrap	relative gap of the prior	0
+salmon_bootstrap	transcripts without counts in some sample's resamples	5
+salmon_bootstrap	transcripts without counts in any resample	0
+salmon_bootstrap	resample type	bootstrap
+salmon_bootstrap	gap of divided counts to counts / Overdispersion	0
+salmon_bootstrap	gap of offset.prior to log(length) minus its row mean	0
+salmon_bootstrap	gap of AveEffLen to the geometric mean	0
+salmon_bootstrap	gap of Max2MinEffLen	8.61e-16
+salmon_bootstrap	gene counts equal sums of transcripts	0
+salmon_bootstrap	relative gap of gene Overdispersion to the formula on gene sums	0
+salmon_bootstrap	relative gap of gene lengths (tximport rule) to TPM-weighted means, detected genes	3.48e-05
+salmon_gibbs	largest relative gap of Overdispersion to the paper's formula	0
+salmon_gibbs	relative gap of the prior	0
+salmon_gibbs	transcripts without counts in some sample's resamples	1
+salmon_gibbs	transcripts without counts in any resample	0
+salmon_gibbs	resample type	gibbs
+salmon_gibbs	gap of divided counts to counts / Overdispersion	0
+salmon_gibbs	gap of offset.prior to log(length) minus its row mean	0
+salmon_gibbs	gap of AveEffLen to the geometric mean	0
+salmon_gibbs	gap of Max2MinEffLen	8.61e-16
+salmon_gibbs	gene counts equal sums of transcripts	0
+salmon_gibbs	relative gap of gene Overdispersion to the formula on gene sums	0
+salmon_gibbs	relative gap of gene lengths (tximport rule) to TPM-weighted means, detected genes	3.48e-05
+rsem	largest relative gap of Overdispersion, sum of 199 sd^2 / mean	0
+rsem	relative gap of the prior	0
+length	shortfalls below the annotated length that are replaced	0,0.2,0.49
+length	replacement equals the smallest other effective length	TRUE
+unequal	relative gap with 7, 12 and 20 resamples	0
+mixed	bootstrap and Gibbs samples together	accepted

@@ -57,6 +57,7 @@ pub(crate) use rcompat_numeric::probability;
 pub mod results;
 #[cfg(feature = "shrinkage")]
 pub use rcompat_shrinkage::shrinkage;
+pub mod transcript;
 pub mod transform;
 
 pub use crate::errors::DeseqError;

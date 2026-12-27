@@ -427,6 +427,100 @@ pub(super) struct LrtArgs {
     pub(super) mode: AnalysisModeArgs,
 }
 
+/// Arguments for the transcripts command.
+#[derive(Debug, clap::Args)]
+#[command(group(clap::ArgGroup::new("quantification").required(true).args(["kallisto", "salmon", "rsem"])))]
+pub(super) struct TranscriptsArgs {
+    /// Output directories of kallisto or kallistors, one per sample, with bootstraps.
+    #[arg(long, num_args = 1.., value_name = "DIR", help_heading = "Inputs")]
+    pub(super) kallisto: Option<Vec<PathBuf>>,
+    /// Output directories of Salmon, one per sample, with bootstrap or Gibbs samples.
+    #[arg(long, num_args = 1.., value_name = "DIR", help_heading = "Inputs")]
+    pub(super) salmon: Option<Vec<PathBuf>>,
+    /// RSEM isoforms.results files, one per sample, made with --calc-pme.
+    #[arg(long, num_args = 1.., value_name = "FILE", help_heading = "Inputs")]
+    pub(super) rsem: Option<Vec<PathBuf>>,
+    /// Number of Gibbs samples RSEM drew (its --gibbs-number-of-samples).
+    #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u64).range(2..), help_heading = "Inputs")]
+    pub(super) rsem_gibbs_samples: u64,
+    /// Comma-delimited sample names. Defaults to the directory or file names.
+    #[arg(long, value_delimiter = ',', help_heading = "Inputs")]
+    pub(super) sample_names: Option<Vec<String>>,
+    /// TSV with a header, transcripts in the first and their genes in the second column. Not
+    /// needed if the transcripts have GENCODE FASTA names.
+    #[arg(long, help_heading = "Inputs")]
+    pub(super) tx2gene: Option<PathBuf>,
+    /// Write transcripts, or sum counts and resamples to genes.
+    #[arg(long, value_enum, default_value = "transcript")]
+    pub(super) level: LevelArg,
+    /// Size-factor method for --normalization-factors-output.
+    #[arg(long, default_value = "ratio")]
+    pub(super) method: SizeFactorMethodArg,
+    /// Counts divided by their overdispersion and rounded: --counts of the other commands.
+    #[arg(long, help_heading = "Output")]
+    pub(super) counts_output: PathBuf,
+    /// Factors for effective length and library size: --normalization-factors of the other commands.
+    #[arg(long, help_heading = "Output")]
+    pub(super) normalization_factors_output: Option<PathBuf>,
+    /// Overdispersion and effective length statistics.
+    #[arg(long, help_heading = "Output")]
+    pub(super) overdispersion_output: Option<PathBuf>,
+    /// Counts as estimated by the quantification program.
+    #[arg(long, help_heading = "Output")]
+    pub(super) estimated_counts_output: Option<PathBuf>,
+    /// Effective lengths.
+    #[arg(long, help_heading = "Output")]
+    pub(super) effective_lengths_output: Option<PathBuf>,
+    /// Transcripts and genes: --tx2gene of the usage command.
+    #[arg(long, help_heading = "Output")]
+    pub(super) tx2gene_output: Option<PathBuf>,
+}
+
+/// Arguments for the usage command.
+#[derive(Debug, clap::Args)]
+#[command(mut_arg("coefficient", |arg| arg.help("Zero-based coefficient index to test. Defaults to the last column")))]
+#[command(mut_arg("coefficient_name", |arg| arg.help("Design coefficient name to test")))]
+#[command(mut_arg("contrast", |arg| arg.help("Numeric contrast vector to test, comma-delimited in design-column order")))]
+pub(super) struct UsageArgs {
+    /// Tab-delimited transcript count matrix, such as --counts-output of the transcripts command.
+    #[arg(long, help_heading = "Inputs")]
+    pub(super) counts: PathBuf,
+    /// Numeric design matrix TSV with sample IDs in the first column.
+    #[arg(long, help_heading = "Inputs")]
+    pub(super) design: PathBuf,
+    /// TSV with a header, transcripts in the first and their genes in the second column.
+    #[arg(long, help_heading = "Inputs")]
+    pub(super) tx2gene: PathBuf,
+    #[command(flatten)]
+    pub(super) normalization: NormalizationArgs,
+    #[command(flatten)]
+    pub(super) target: ResultTargetArgs,
+    /// Largest number of transcripts of a gene for exact transcript tests; a close approximation
+    /// is used beyond.
+    #[arg(long, default_value_t = crate::transcript::UsageOptions::DEFAULT_EXACT_LIMIT, help_heading = "Test and contrast")]
+    pub(super) exact_limit: usize,
+    /// Fitting precision of the transcript-level model.
+    #[arg(
+        long,
+        value_enum,
+        default_value = "compatible",
+        help_heading = "Test and contrast"
+    )]
+    pub(super) precision: PrecisionArg,
+    /// Table with one test per transcript.
+    #[arg(long, help_heading = "Output")]
+    pub(super) transcript_output: PathBuf,
+    /// Table with one test per gene.
+    #[arg(long, help_heading = "Output")]
+    pub(super) gene_output: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub(super) enum LevelArg {
+    Transcript,
+    Gene,
+}
+
 #[derive(Clone, Copy, Debug, clap::Args)]
 #[command(next_help_heading = "Test and contrast")]
 pub(super) struct AnalysisModeArgs {
@@ -623,6 +717,10 @@ pub(super) enum Commands {
     WaldBatch(WaldBatchArgs),
     /// Likelihood-ratio test of the full against a reduced design; writes a results table.
     Lrt(LrtArgs),
+    /// Divide transcript counts of kallisto, Salmon or RSEM by their quantification uncertainty.
+    Transcripts(TranscriptsArgs),
+    /// Test differential transcript usage: whether the transcripts of a gene share one fold change.
+    Usage(UsageArgs),
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]

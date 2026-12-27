@@ -1,0 +1,5 @@
+package	version	url	sha256
+DESeq2	1.54.2	https://bioconductor.org/packages/3.24/bioc/src/contrib/DESeq2_1.54.2.tar.gz	9f9766974e2aaccf47397aa2b217b68f66eaffae429ad02622909e0b2c35556e
+edgeR	5.0.1	https://bioconductor.org/packages/3.24/bioc/src/contrib/edgeR_5.0.1.tar.gz	fe9d2bb68a77a2168dc543dbe0fc985b52c6b262512115456da4af857143fe12
+limma	4.0.1	https://bioconductor.org/packages/3.24/bioc/src/contrib/limma_4.0.1.tar.gz	22397627dd09f687e202e01b5d90c7d409f2a5345ec73509107cb3eaa66b46c4
+rhdf5	2.58.1	https://bioconductor.org/packages/3.24/bioc/src/contrib/rhdf5_2.58.1.tar.gz	d4b224f1a509cb3657b9e73205afa254ed9f5f9b91f144ff1ab321a9decb05f0

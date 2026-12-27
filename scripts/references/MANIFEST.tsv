@@ -4,6 +4,13 @@
 # A generator of "-" means the file has no generator; the note says why.
 # Checked by scripts/tests/test_reference_manifest.py.
 pattern	generator	check	note
+crates/rsdeseq2/tests/data/usage_oracle.json	scripts/oracle/shared_effect.py	cargo test --locked -p rsdeseq2 --test integration usage::	Arbitrary-precision usage statistics.
+crates/rsdeseq2/tests/data/transcripts/reference/**	scripts/references/generate_transcript_reference.R	cargo test --locked -p rsdeseq2 --test integration transcripts:: usage::	edgeR and DESeq2 results on the fixture's quantifications.
+crates/rsdeseq2/tests/data/transcripts/README.md	-	-	Describes the fixture.
+crates/rsdeseq2/tests/data/transcripts/truth.tsv	scripts/references/simulate_transcriptome.py	cargo test --locked -p rsdeseq2 --test integration transcripts:: usage::	Simulated transcriptome.
+crates/rsdeseq2/tests/data/transcripts/tx2gene.tsv	scripts/references/simulate_transcriptome.py	cargo test --locked -p rsdeseq2 --test integration transcripts:: usage::	Simulated transcriptome.
+crates/rsdeseq2/tests/data/transcripts/design.tsv	-	-	Two groups of three samples, written by hand.
+crates/rsdeseq2/tests/data/transcripts/**	scripts/references/quantify_transcriptome.sh	cargo test --locked -p rsdeseq2 --test integration transcripts::	Quantified with the program versions in the fixture README.
 crates/rsdeseq2/tests/data/low_df_prior_variance.tsv	scripts/oracle/low_df_prior_variance.R	cargo test --locked -p rsdeseq2 --test integration low_df_prior_variance::	Bin counts and values from docs/provenance/observations/low_df_prior_variance_deseq2_1542
 crates/rcompat-numeric/tests/data/gamma_differences.tsv	scripts/oracle/gamma_differences.py	cargo test --locked -p rcompat-numeric --test gamma_differences	Arbitrary-precision gamma-family differences.
 crates/rcompat-numeric/tests/data/log_probability_oracle.tsv	scripts/oracle/log_probabilities.py	cargo test --locked -p rcompat-numeric --test log_probabilities	Arbitrary-precision distribution log tails.

@@ -13,6 +13,7 @@ seeds and generated inputs on every pull request.
 | `fixed_dispersion_wald` | first byte sets the dispersion; then little-endian `u32` counts for four samples in two groups |
 | `r_seed` | little-endian R RNG state words, including valid seed round trips |
 | `cli_args` | NUL-separated arguments and a selector for the subcommand |
+| `quantification` | first byte selects a kallisto, Salmon or RSEM file or a gene map; the rest is the file |
 | `output_transaction` | two destination names and flags for incomplete staging or an injected rename failure |
 
 ```sh

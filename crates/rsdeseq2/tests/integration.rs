@@ -187,10 +187,14 @@ mod source_convergence;
 mod sqp_controls;
 #[path = "thread_invariance.rs"]
 mod thread_invariance;
+#[path = "transcripts.rs"]
+mod transcripts;
 #[path = "transform.rs"]
 mod transform;
 #[path = "tsv_readers.rs"]
 mod tsv_readers;
+#[path = "usage.rs"]
+mod usage;
 #[path = "wald.rs"]
 mod wald;
 #[path = "wald_pipeline.rs"]
