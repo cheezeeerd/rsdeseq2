@@ -2,6 +2,12 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## 0.14.1
+
+- The README has the downloads and install commands at the top.
+- Release and test jobs retry a download that fails with a temporary server error.
+- No change in the program, the library, the R functions or any result.
+
 ## 0.14.0
 
 - Faster: `rsdeseq2 transcripts` and the differential usage tests, in the command

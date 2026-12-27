@@ -7,6 +7,13 @@ wrapped runs check interface equality.
 
 ## Validation status
 
+### 0.14.1 validation
+
+| Check | Result |
+| --- | --- |
+| Portable golden replay | Compatible and Converged fields identical to 0.14.0's |
+| Fixture download | A temporary server error is retried twice. A missing file or a wrong checksum fails at once |
+
 ### 0.14.0 validation
 
 | Check | Result |

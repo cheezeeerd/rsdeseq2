@@ -1,3 +1,7 @@
+# rsdeseq2 0.14.1
+
+* No change in the R functions or their results.
+
 # rsdeseq2 0.14.0
 
 * `differentialUsageRust()` is several times faster and more precise. Its statistics
