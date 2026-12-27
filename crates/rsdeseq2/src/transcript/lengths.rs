@@ -4,6 +4,10 @@ use crate::matrix::{CountMatrix, RowMajorMatrix, try_alloc_matrix};
 use crate::normalization::estimate_size_factors_beside_factors;
 use crate::numeric::math::ProfileMath;
 use crate::options::SizeFactorMethod;
+use rayon::prelude::*;
+
+/// Fewest rows worth a task of their own.
+const MIN_ROWS: usize = 1024;
 
 /// Largest difference between an annotated and an effective length that marks
 /// the effective length as not estimated.
@@ -66,7 +70,8 @@ pub fn length_statistics(
     validate_lengths(effective)?;
     Ok(effective
         .as_slice()
-        .chunks_exact(effective.n_cols())
+        .par_chunks_exact(effective.n_cols())
+        .with_min_len(MIN_ROWS)
         .map(|row| {
             let (low, high) = row
                 .iter()
@@ -96,23 +101,33 @@ pub fn length_normalization_factors(
     validate_lengths(effective)?;
     let (rows, samples) = (effective.n_rows(), effective.n_cols());
     let mut relative = try_alloc_matrix(rows, samples, "relative lengths")?;
-    for row in effective.as_slice().chunks_exact(samples) {
-        let mean = geometric_mean(row);
-        relative.extend(row.iter().map(|length| length / mean));
-    }
+    relative.extend_from_slice(effective.as_slice());
     let mut factors = RowMajorMatrix::from_row_major(rows, samples, relative)?;
+    factors
+        .as_mut_slice()
+        .par_chunks_exact_mut(samples)
+        .with_min_len(MIN_ROWS)
+        .for_each(divide_by_geometric_mean);
     let size_factors =
         estimate_size_factors_beside_factors(counts, &factors, method, control_genes)?;
-    for row in factors.as_mut_slice().chunks_exact_mut(samples) {
-        for (value, size_factor) in row.iter_mut().zip(&size_factors) {
-            *value *= size_factor;
-        }
-        let mean = geometric_mean(row);
-        for value in row {
-            *value /= mean;
-        }
-    }
+    factors
+        .as_mut_slice()
+        .par_chunks_exact_mut(samples)
+        .with_min_len(MIN_ROWS)
+        .for_each(|row| {
+            for (value, size_factor) in row.iter_mut().zip(&size_factors) {
+                *value *= size_factor;
+            }
+            divide_by_geometric_mean(row);
+        });
     Ok(factors)
+}
+
+fn divide_by_geometric_mean(row: &mut [f64]) {
+    let mean = geometric_mean(row);
+    for value in row {
+        *value /= mean;
+    }
 }
 
 fn geometric_mean(row: &[f64]) -> f64 {

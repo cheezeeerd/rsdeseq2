@@ -94,7 +94,7 @@ fn statistics_and_effects_equal_the_oracle() {
             close(
                 gene.stat,
                 doubles(&value["expected"]["stat"])[0],
-                1e-10,
+                1e-11,
                 "gene",
             );
             assert_eq!(gene.df, Some(case.counts.n_genes() - 1));
@@ -106,7 +106,7 @@ fn statistics_and_effects_equal_the_oracle() {
             };
             let expected = doubles(&value["expected"][name]);
             for (row, expected) in results.transcripts.iter().zip(expected.as_chunks::<2>().0) {
-                close(row.stat, expected[0], 1e-10, name);
+                close(row.stat, expected[0], 1e-11, name);
                 close(row.log2_fold_change, expected[1], 1e-8, "effect");
             }
         }

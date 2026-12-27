@@ -1,20 +1,33 @@
 //! The tested contrast as one design column.
 use crate::design::DesignMatrix;
 use crate::errors::{DeseqError, invalid_dimensions, invalid_options};
+use std::collections::HashMap;
+use std::ops::Range;
 
 /// Design rewritten so that its first coefficient is the tested effect.
 ///
 /// For a contrast `c` with largest entry `c[j]`, the coefficient `b[j]` is
 /// replaced by `e = c'b`: `b[j] = (e - sum(c[k] b[k])) / c[j]`. The column of
 /// `e` is then `X[j] / c[j]` and column `k` becomes `X[k] - X[j] c[k] / c[j]`.
+///
+/// Samples with the same design row have the same linear predictor up to their
+/// offset, so the design is kept as its distinct rows and the samples are taken
+/// in groups that share one.
 pub(super) struct TestedEffect {
     pub(super) samples: usize,
     /// Number of the other coefficients.
     pub(super) others: usize,
-    /// Column of the tested effect.
+    /// Value of the tested effect in each distinct row.
     pub(super) tested: Vec<f64>,
-    /// Other columns, one row per sample.
+    /// Other columns of the distinct rows, one after the other.
     pub(super) nuisance: Vec<f64>,
+    /// Samples in the order of their distinct rows.
+    pub(super) order: Vec<usize>,
+    /// Places in `order` of each distinct row's samples.
+    pub(super) members: Vec<Range<usize>>,
+    /// Largest absolute value of `tested` and of each column of `nuisance`.
+    pub(super) tested_limit: f64,
+    pub(super) nuisance_limits: Vec<f64>,
     contrast: Vec<f64>,
     pivot: usize,
 }
@@ -45,10 +58,19 @@ impl TestedEffect {
             ));
         }
         let samples = design.n_samples();
-        let mut tested = Vec::with_capacity(samples);
-        let mut nuisance = Vec::with_capacity(samples * (coefficients - 1));
+        let mut tested = Vec::new();
+        let mut nuisance = Vec::new();
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut known = HashMap::new();
         for sample in 0..samples {
             let row = design.matrix().row(sample)?;
+            let key = row.iter().map(|value| value.to_bits()).collect::<Vec<_>>();
+            let group = *known.entry(key).or_insert(groups.len());
+            if group < groups.len() {
+                groups[group].push(sample);
+                continue;
+            }
+            groups.push(vec![sample]);
             let column = row[pivot] / scale;
             tested.push(column);
             for (index, value) in row.iter().enumerate() {
@@ -61,14 +83,63 @@ impl TestedEffect {
                 }
             }
         }
+        let mut members = Vec::with_capacity(groups.len());
+        let mut start = 0;
+        for group in &groups {
+            members.push(start..start + group.len());
+            start += group.len();
+        }
+        let others = coefficients - 1;
+        let limit = |values: &mut dyn Iterator<Item = &f64>| {
+            values.fold(0.0_f64, |largest, value| largest.max(value.abs()))
+        };
         Ok(Self {
+            tested_limit: limit(&mut tested.iter()),
+            nuisance_limits: (0..others)
+                .map(|column| limit(&mut nuisance.iter().skip(column).step_by(others)))
+                .collect(),
             samples,
-            others: coefficients - 1,
+            others,
             tested,
             nuisance,
+            order: groups.concat(),
+            members,
             contrast: contrast.to_vec(),
             pivot,
         })
+    }
+
+    /// Linear predictor of each distinct row.
+    pub(super) fn predictors(&self, shared: f64, nuisance: &[f64], predictors: &mut [f64]) {
+        match self.others {
+            1 => self.fixed_predictors::<1>(shared, nuisance, predictors),
+            2 => self.fixed_predictors::<2>(shared, nuisance, predictors),
+            3 => self.fixed_predictors::<3>(shared, nuisance, predictors),
+            4 => self.fixed_predictors::<4>(shared, nuisance, predictors),
+            others => {
+                for (row, (predictor, x)) in predictors.iter_mut().zip(&self.tested).enumerate() {
+                    let row = &self.nuisance[row * others..(row + 1) * others];
+                    let others = row.iter().zip(nuisance).map(|(x, value)| x * value);
+                    *predictor = x * shared + others.sum::<f64>();
+                }
+            }
+        }
+    }
+
+    fn fixed_predictors<const Q: usize>(
+        &self,
+        shared: f64,
+        nuisance: &[f64],
+        predictors: &mut [f64],
+    ) {
+        let (rows, _) = self.nuisance.as_chunks::<Q>();
+        let Some(nuisance) = nuisance.first_chunk::<Q>() else {
+            return;
+        };
+        for ((predictor, x), row) in predictors.iter_mut().zip(&self.tested).zip(rows) {
+            let others = row.iter().zip(nuisance).map(|(x, value)| x * value);
+            *predictor = x * shared + others.sum::<f64>();
+        }
     }
 
     /// Tested effect and other coefficients of a fitted row, in natural
@@ -119,6 +190,17 @@ mod tests {
                     .sum::<f64>();
             assert!((actual - expected).abs() < 1e-14);
         }
+    }
+
+    #[test]
+    fn samples_are_grouped_by_design_row() {
+        let rows = vec![1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0];
+        let design = DesignMatrix::from_row_major(5, 2, rows, None).unwrap();
+        let effect = TestedEffect::new(&design, &[0.0, 1.0]).unwrap();
+        assert_eq!(effect.order, [0, 2, 4, 1, 3]);
+        assert_eq!(effect.members, [0..3, 3..5]);
+        assert_eq!(effect.tested, [0.0, 1.0]);
+        assert_eq!(effect.nuisance, [1.0, 1.0]);
     }
 
     #[test]

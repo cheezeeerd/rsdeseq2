@@ -2,13 +2,18 @@
 use crate::errors::{DeseqError, invalid_dimensions, invalid_options};
 use crate::matrix::{RowMajorMatrix, try_alloc_matrix};
 use crate::transcript::{FeatureGroups, ResampleSummary};
+use names::Names;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+#[path = "quant/inflate.rs"]
+mod inflate;
 #[path = "quant/kallisto.rs"]
 mod kallisto;
+#[path = "quant/names.rs"]
+mod names;
 #[path = "quant/rsem.rs"]
 mod rsem;
 #[path = "quant/salmon.rs"]
@@ -44,6 +49,15 @@ pub struct Quantification {
     resamples: Resamples,
 }
 
+/// A quantification as the readers return it.
+struct Sample {
+    names: Names,
+    lengths: Vec<f64>,
+    effective_lengths: Vec<f64>,
+    counts: Vec<f64>,
+    resamples: Resamples,
+}
+
 #[derive(Debug)]
 enum Resamples {
     None,
@@ -60,12 +74,39 @@ impl Quantification {
     /// Read one sample. Resamples stay on disk until
     /// [`Self::resample_summary`].
     pub fn read(path: &Path, tool: QuantificationTool) -> Result<Self, DeseqError> {
+        let sample = Sample::read(path, tool)?;
+        Ok(Self {
+            transcripts: sample.names.to_strings(),
+            lengths: sample.lengths,
+            effective_lengths: sample.effective_lengths,
+            counts: sample.counts,
+            resamples: sample.resamples,
+        })
+    }
+
+    /// Whether the output has bootstrap or Gibbs resamples.
+    pub fn has_resamples(&self) -> bool {
+        !matches!(self.resamples, Resamples::None)
+    }
+
+    /// Read the resamples and reduce them to one statistic per transcript, or
+    /// per gene with `groups`. `None` if the output has no resamples.
+    pub fn resample_summary(
+        &self,
+        groups: Option<&FeatureGroups>,
+    ) -> Result<Option<ResampleSummary>, DeseqError> {
+        self.resamples.summary(groups)
+    }
+}
+
+impl Sample {
+    fn read(path: &Path, tool: QuantificationTool) -> Result<Self, DeseqError> {
         let result = match tool {
             QuantificationTool::Kallisto => kallisto::read(path),
             QuantificationTool::Salmon => salmon::read(path),
             QuantificationTool::Rsem { gibbs_samples } => rsem::read(path, gibbs_samples),
         }?;
-        let expected = result.transcripts.len();
+        let expected = result.names.len();
         if expected == 0 {
             return Err(invalid_data(path, "no transcripts"));
         }
@@ -80,31 +121,26 @@ impl Quantification {
         }
         Ok(result)
     }
+}
 
-    /// Whether the output has bootstrap or Gibbs resamples.
-    pub fn has_resamples(&self) -> bool {
-        !matches!(self.resamples, Resamples::None)
-    }
-
-    /// Read the resamples and reduce them to one statistic per transcript, or
-    /// per gene with `groups`. `None` if the output has no resamples.
-    pub fn resample_summary(
+impl Resamples {
+    fn summary(
         &self,
         groups: Option<&FeatureGroups>,
     ) -> Result<Option<ResampleSummary>, DeseqError> {
-        match &self.resamples {
-            Resamples::None => Ok(None),
-            Resamples::Kallisto(source) => {
+        match self {
+            Self::None => Ok(None),
+            Self::Kallisto(source) => {
                 ResampleSummary::from_source(&mut source.clone(), groups).map(Some)
             }
-            Resamples::Salmon(source) => {
+            Self::Salmon(source) => {
                 ResampleSummary::from_source(&mut source.clone(), groups).map(Some)
             }
-            Resamples::Moments { .. } if groups.is_some() => Err(invalid_options(
+            Self::Moments { .. } if groups.is_some() => Err(invalid_options(
                 "RSEM reports no resamples, only their mean and deviation for each transcript, \
                  so no gene-level overdispersion can be estimated from its output",
             )),
-            Resamples::Moments { mean, sd, draws } => {
+            Self::Moments { mean, sd, draws } => {
                 ResampleSummary::from_moments(mean, sd, *draws).map(Some)
             }
         }
@@ -122,44 +158,52 @@ pub struct QuantificationSet {
     pub effective_lengths: RowMajorMatrix<f64>,
     /// Estimated counts, transcripts by samples.
     pub counts: RowMajorMatrix<f64>,
-    samples: Vec<Quantification>,
+    resamples: Vec<Resamples>,
 }
 
 impl QuantificationSet {
     /// Read the samples at `paths`, which must list the same transcripts in
     /// the same order.
     pub fn read(paths: &[PathBuf], tool: QuantificationTool) -> Result<Self, DeseqError> {
-        let samples = paths
+        let mut samples = paths
             .par_iter()
-            .map(|path| Quantification::read(path, tool))
+            .map(|path| Sample::read(path, tool))
             .collect::<Vec<_>>()
             .into_iter()
             .collect::<Result<Vec<_>, _>>()?;
-        let Some(first) = samples.first() else {
+        let Some((first, others)) = samples.split_first_mut() else {
             return Err(invalid_options("at least one quantification is needed"));
         };
-        for (sample, path) in samples.iter().zip(paths) {
-            if sample.transcripts != first.transcripts {
+        // One copy of the names is enough.
+        for (sample, path) in others.iter_mut().zip(&paths[1..]) {
+            if sample.names != first.names {
                 return Err(invalid_data(
                     path,
                     "its transcripts differ from those of the first sample",
                 ));
             }
+            sample.names = Names::default();
         }
-        let matrix = |values: fn(&Quantification) -> &[f64]| {
-            let rows = first.transcripts.len();
-            let mut cells = try_alloc_matrix(rows, samples.len(), "quantification matrix")?;
+        let transcripts = std::mem::take(&mut first.names).to_strings();
+        let lengths = std::mem::take(&mut first.lengths);
+        let mut matrix = |column: fn(&mut Sample) -> &mut Vec<f64>| {
+            let columns = samples
+                .iter_mut()
+                .map(|sample| std::mem::take(column(sample)))
+                .collect::<Vec<_>>();
+            let rows = transcripts.len();
+            let mut cells = try_alloc_matrix(rows, columns.len(), "quantification matrix")?;
             for row in 0..rows {
-                cells.extend(samples.iter().map(|sample| values(sample)[row]));
+                cells.extend(columns.iter().map(|column| column[row]));
             }
-            Ok::<_, DeseqError>(RowMajorMatrix::from_row_major(rows, samples.len(), cells)?)
+            Ok::<_, DeseqError>(RowMajorMatrix::from_row_major(rows, columns.len(), cells)?)
         };
         Ok(Self {
-            effective_lengths: matrix(|sample| &sample.effective_lengths)?,
-            counts: matrix(|sample| &sample.counts)?,
-            transcripts: first.transcripts.clone(),
-            lengths: first.lengths.clone(),
-            samples,
+            effective_lengths: matrix(|sample| &mut sample.effective_lengths)?,
+            counts: matrix(|sample| &mut sample.counts)?,
+            transcripts,
+            lengths,
+            resamples: samples.into_iter().map(|sample| sample.resamples).collect(),
         })
     }
 
@@ -168,9 +212,9 @@ impl QuantificationSet {
         &self,
         groups: Option<&FeatureGroups>,
     ) -> Result<Vec<Option<ResampleSummary>>, DeseqError> {
-        self.samples
+        self.resamples
             .par_iter()
-            .map(|sample| sample.resample_summary(groups))
+            .map(|resamples| resamples.summary(groups))
             .collect::<Vec<_>>()
             .into_iter()
             .collect()
@@ -198,9 +242,9 @@ pub fn read_transcript_genes_tsv(
     let path = path.as_ref();
     let text = std::fs::read(path)?;
     let mut genes = HashMap::new();
-    for (line, fields) in table(path, &text)?.skip(1) {
-        let fields = fields?;
-        let &[transcript, gene, ..] = fields.as_slice() else {
+    for (line, text) in table(path, &text)?.skip(1) {
+        let mut fields = text.split('\t');
+        let (Some(transcript), Some(gene)) = (fields.next(), fields.next()) else {
             return Err(invalid_data(
                 path,
                 &format!("line {line} needs a transcript and a gene"),
@@ -234,33 +278,31 @@ fn invalid_data(path: &Path, problem: &str) -> DeseqError {
     ))
 }
 
-type Fields<'a> = Result<Vec<&'a str>, DeseqError>;
-
-/// Non-empty lines of a tab-delimited table with their one-based numbers.
+/// Non-empty lines of a text table with their one-based numbers.
 fn table<'a>(
     path: &Path,
     text: &'a [u8],
-) -> Result<impl Iterator<Item = (usize, Fields<'a>)>, DeseqError> {
+) -> Result<impl Iterator<Item = (usize, &'a str)>, DeseqError> {
     let text = std::str::from_utf8(text).map_err(|_| invalid_data(path, "not valid UTF-8"))?;
     Ok(text
         .lines()
         .enumerate()
         .filter(|(_, line)| !line.is_empty())
-        .map(|(index, line)| (index + 1, Ok(line.split('\t').collect()))))
+        .map(|(index, line)| (index + 1, line)))
 }
 
 /// The named columns of a table: the first as text, the others as numbers.
 struct Columns {
-    names: Vec<String>,
+    names: Names,
     values: Vec<Vec<f64>>,
 }
 
 fn read_columns(path: &Path, text: &[u8], columns: &[&str]) -> Result<Columns, DeseqError> {
     let mut rows = table(path, text)?;
-    let header = match rows.next() {
-        Some((_, fields)) => fields?,
-        None => return Err(invalid_data(path, "the table is empty")),
+    let Some((_, header)) = rows.next() else {
+        return Err(invalid_data(path, "the table is empty"));
     };
+    let header = header.split('\t').collect::<Vec<_>>();
     let positions = columns
         .iter()
         .map(|column| {
@@ -270,26 +312,41 @@ fn read_columns(path: &Path, text: &[u8], columns: &[&str]) -> Result<Columns, D
                 .ok_or_else(|| invalid_data(path, &format!("no column {column}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut names = Vec::new();
-    let mut values = vec![Vec::new(); columns.len() - 1];
-    for (line, fields) in rows {
-        let fields = fields?;
-        if fields.len() != header.len() {
+    // Place of each column of the file among the wanted ones.
+    let mut wanted = vec![None; header.len()];
+    for (place, &position) in positions.iter().enumerate() {
+        wanted[position] = Some(place);
+    }
+    let lines = text.iter().filter(|&&byte| byte == b'\n').count();
+    let mut names = Names::with_capacity(lines);
+    let mut values = (1..columns.len())
+        .map(|_| Vec::with_capacity(lines))
+        .collect::<Vec<_>>();
+    let mut found = vec![""; columns.len()];
+    for (line, text) in rows {
+        let mut width = 0;
+        for field in text.split('\t') {
+            if let Some(&Some(place)) = wanted.get(width) {
+                found[place] = field;
+            }
+            width += 1;
+        }
+        if width != header.len() {
             return Err(DeseqError::InvalidTableWidth {
                 line: line as u64,
                 expected: header.len(),
-                actual: fields.len(),
+                actual: width,
             });
         }
-        names.push(fields[positions[0]].to_string());
-        for (target, &position) in values.iter_mut().zip(&positions[1..]) {
-            let value = fields[position]
+        names.push(found[0]);
+        for (target, field) in values.iter_mut().zip(&found[1..]) {
+            let value = field
                 .parse::<f64>()
                 .ok()
                 .filter(|value| value.is_finite() && *value >= 0.0)
                 .ok_or_else(|| DeseqError::ParseFloat {
                     context: format!("{} line {line}", path.display()),
-                    value: fields[position].to_string(),
+                    value: field.to_string(),
                 })?;
             target.push(value);
         }
@@ -322,7 +379,7 @@ pub fn fuzz_quantification(directory: &Path, data: &[u8]) {
             let _ = sample.resample_summary(None);
         }
     };
-    match kind % 5 {
+    match kind % 6 {
         0 if write("k/abundance.tsv") => {
             read(&directory.join("k"), QuantificationTool::Kallisto);
         }
@@ -334,6 +391,16 @@ pub fn fuzz_quantification(directory: &Path, data: &[u8]) {
             &directory.join("isoforms.results"),
             QuantificationTool::Rsem { gibbs_samples: 10 },
         ),
+        5 if write("b/aux_info/bootstrap/bootstraps.gz") => {
+            let sample = directory.join("b");
+            let header = "Name\tLength\tEffectiveLength\tNumReads\n";
+            let info = r#"{"num_bootstraps": 2, "samp_type": "gibbs"}"#;
+            if std::fs::write(sample.join("quant.sf"), format!("{header}t1\t9\t9\t1\n")).is_ok()
+                && std::fs::write(sample.join("aux_info/meta_info.json"), info).is_ok()
+            {
+                read(&sample, QuantificationTool::Salmon);
+            }
+        }
         4 if write("map.tsv") => {
             let names = ["t1".to_string()];
             let _ = read_transcript_genes_tsv(directory.join("map.tsv"), &names);
@@ -360,6 +427,20 @@ mod tests {
         assert_eq!(split_gencode_name(name), Some(("ENST01.2", "ENSG01.5")));
         assert_eq!(split_gencode_name("ENST01.2"), None);
         assert_eq!(split_gencode_name("a|b"), None);
+    }
+
+    #[test]
+    fn names_keep_their_boundaries() {
+        let names = |list: &[&str]| {
+            let mut names = Names::default();
+            list.iter().for_each(|name| names.push(name));
+            names
+        };
+        let kept = names(&["tx1", "", "tx\u{e9}2"]);
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept.to_strings(), ["tx1", "", "tx\u{e9}2"]);
+        assert_ne!(names(&["ab", "c"]), names(&["a", "bc"]));
+        assert_eq!(names(&[]).iter().count(), 0);
     }
 
     #[test]

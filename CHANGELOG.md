@@ -2,6 +2,14 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## 0.14.0
+
+- Faster: `rsdeseq2 transcripts` and the differential usage tests, in the command
+  line, the library and R. `transcripts` also needs less memory.
+- Usage statistics are calculated from differences of coefficients and are more precise.
+  They change by 1e-11 or less. All other results are bit-identical.
+- The `quantification` feature, part of `cli`, adds the dependency `fdeflate`.
+
 ## 0.13.0
 
 - New: transcript-level analysis. `rsdeseq2 transcripts` reads kallisto,

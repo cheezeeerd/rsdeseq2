@@ -1,9 +1,9 @@
 //! RSEM's `isoforms.results` tables.
-use super::{Columns, Quantification, Resamples, invalid_data, read_columns};
+use super::{Columns, Resamples, Sample, invalid_data, read_columns};
 use crate::errors::DeseqError;
 use std::path::Path;
 
-pub(super) fn read(path: &Path, gibbs_samples: u64) -> Result<Quantification, DeseqError> {
+pub(super) fn read(path: &Path, gibbs_samples: u64) -> Result<Sample, DeseqError> {
     let text = std::fs::read(path)?;
     let mean = "posterior_mean_count";
     let sd = "posterior_standard_deviation_of_count";
@@ -46,8 +46,8 @@ pub(super) fn read(path: &Path, gibbs_samples: u64) -> Result<Quantification, De
     } else {
         Resamples::None
     };
-    Ok(Quantification {
-        transcripts: names,
+    Ok(Sample {
+        names,
         lengths,
         effective_lengths,
         counts,

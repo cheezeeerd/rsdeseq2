@@ -7,6 +7,17 @@ wrapped runs check interface equality.
 
 ## Validation status
 
+### 0.14.0 validation
+
+| Check | Result |
+| --- | --- |
+| Portable golden replay | Compatible and Converged fields identical to 0.13.0's |
+| `transcripts` tables from Salmon and kallisto output | Byte-identical to 0.13.0's |
+| Usage statistics | Within 1.3e-12 of a 50-digit calculation, 1.6e-11 in 0.13.0. Changes since 0.13.0 are at most 1e-11, and no p-value crosses 0.05 on 48,360 transcripts |
+| Usage statistics against edgeR | All differences as in 0.13.0 |
+| Error rates and power in 90 simulated datasets | Result file identical to 0.13.0's. [Report](reports/transcripts-0.14.0.md) |
+| Gzip and HDF5 decompression | Files of several members are read; shortened files and flipped bits are errors. Generated input never causes a crash |
+
 ### 0.13.0 validation
 
 | Check | Result |

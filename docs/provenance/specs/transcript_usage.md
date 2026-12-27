@@ -9,7 +9,7 @@
   combinations.
 - Love MI, Huber W, Anders S (2014): the likelihood and its ridge. Simes RJ (1986),
   Biometrika 73, 751.
-- Own design: parametrization, solver, statistics from half deviances.
+- Own design: parametrization, solver, statistics from differences between fits.
 
 The source code of edgeR and limma was not used.
 
@@ -61,7 +61,17 @@ dg[t] = A[t]^-1 h[t] - A[t]^-1 b[t] de.
 ```
 
 A step costs time in proportion to `n`. Steps are halved while the objective
-rises. When the Newton decrement is below `1e-10`, one full step ends the fit;
+rises. A full step that changes no linear predictor by more than 1 is taken
+without calculating the objective. The third derivative of a sample's loss in
+its predictor never exceeds the second, so a change of at most `r` lets the
+curvature grow by at most `exp(r)`, and the step with decrement `d` changes the
+objective by at most `d ((exp(r) - r - 1) / r^2 - 1)`, negative up to `r = 1.79`.
+
+Samples with the same design row have the same `x[s] e + d[s]' g`, so its
+exponential is needed once for each distinct row, and the sums over samples
+enter `A`, `b` and the scores row by row.
+
+When the Newton decrement is below `1e-10`, one full step ends the fit;
 its gain of half the decrement is added without another pass over the samples.
 The fit fails after 100 steps, and the gene is then marked `notConverged`.
 
@@ -70,20 +80,27 @@ the mean of the effects weighted by their information. The fits without one
 transcript start at the null solution. The first step there needs each
 transcript's block once, whichever transcript is left out.
 
-Statistics are differences of half deviances. With `m` the mean and `y` the count:
+All statistics are sums of gains over the null solution. If the coefficients of a
+transcript change, let `c` be the change of a sample's linear predictor, `m` its
+mean at the null solution and `y` its count. The log likelihood gains
 
 ```text
-(y + 1/a) log1p(a (m - y) / (1 + a y)) - y log1p((m - y) / y).
+y c - (y + 1/a) ln((1 + a m exp(c)) / (1 + a m)),
+ln(u / v) = 2 artanh((u - v) / (u + v)),   u - v = a m (exp(c) - 1).
 ```
 
-Both logarithms are of ratios to a perfect fit, which keeps small differences
-between fits of large counts.
+`c` comes from the differences of the coefficients and `exp(c) - 1` from its own
+series. Rounding then scales with the change and not with the likelihood, so
+small differences between fits of large counts keep their digits. The means
+need no second calculation. The exponential and the logarithm are Taylor series in
+plain arithmetic, the same on every platform.
 
 ## Checks
 
 - `scripts/oracle/shared_effect.py` maximizes the same likelihood with 50 digits on
   the full stacked design. The Rust test compares eight genes, with a covariate, weights and
-  empty groups among them: statistics to 1e-10, effects to 1e-8.
+  empty groups among them: statistics to 1e-11, effects to 1e-8. The largest error of a
+  statistic is 1.3e-12; it was 1.6e-11 in 0.13.0, which subtracted half deviances.
 - edgeR's quasi-F statistic times its degrees of freedom and quasi-dispersion is a
   deviance difference. `scripts/validation/compare_usage_edger.R` compares it at equal
   dispersions. Results are in `observations/transcripts_edger_5.0.1/usage_statistics.tsv`.

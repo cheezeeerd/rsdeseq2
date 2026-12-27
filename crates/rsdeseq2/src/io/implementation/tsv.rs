@@ -148,34 +148,85 @@ impl<W: Write> TsvWriter<W> {
         &mut self,
         record: impl IntoIterator<Item = impl AsRef<[u8]>>,
     ) -> io::Result<()> {
-        let mut width = 0;
+        let mut row = self.row();
         for field in record {
-            if width != 0 {
-                let (_, written) = self.writer.delimiter(&mut self.buffer);
-                self.destination.write_all(&self.buffer[..written])?;
-            }
-            let mut input = field.as_ref();
-            loop {
-                let (status, consumed, written) = self.writer.field(input, &mut self.buffer);
-                self.destination.write_all(&self.buffer[..written])?;
-                if status == WriteResult::InputEmpty {
-                    break;
-                }
-                input = &input[consumed..];
-            }
-            width += 1;
+            row.text(field)?;
         }
-        if width != *self.width.get_or_insert(width) {
+        row.end()
+    }
+
+    /// Start a record that is written field by field.
+    pub(crate) fn row(&mut self) -> Row<'_, W> {
+        Row {
+            writer: self,
+            width: 0,
+        }
+    }
+
+    pub(crate) fn flush(&mut self) -> io::Result<()> {
+        self.destination.flush()
+    }
+}
+
+/// A record under construction.
+pub(crate) struct Row<'a, W> {
+    writer: &'a mut TsvWriter<W>,
+    width: usize,
+}
+
+impl<W: Write> Row<'_, W> {
+    fn delimit(&mut self) -> io::Result<()> {
+        let TsvWriter {
+            destination,
+            writer,
+            buffer,
+            ..
+        } = &mut *self.writer;
+        if self.width != 0 {
+            let (_, written) = writer.delimiter(buffer);
+            destination.write_all(&buffer[..written])?;
+        }
+        self.width += 1;
+        Ok(())
+    }
+
+    /// Add a field that is quoted if it needs to be.
+    pub(crate) fn text(&mut self, field: impl AsRef<[u8]>) -> io::Result<()> {
+        self.delimit()?;
+        let TsvWriter {
+            destination,
+            writer,
+            buffer,
+            ..
+        } = &mut *self.writer;
+        let mut input = field.as_ref();
+        loop {
+            let (status, consumed, written) = writer.field(input, buffer);
+            destination.write_all(&buffer[..written])?;
+            if status == WriteResult::InputEmpty {
+                return Ok(());
+            }
+            input = &input[consumed..];
+        }
+    }
+
+    /// Add a number. It must not be the first field.
+    pub(crate) fn number(&mut self, value: impl std::fmt::Display) -> io::Result<()> {
+        self.delimit()?;
+        // Numbers never need quotes.
+        write!(self.writer.destination, "{value}")
+    }
+
+    /// End the record.
+    pub(crate) fn end(self) -> io::Result<()> {
+        let Self { writer, width } = self;
+        if width != *writer.width.get_or_insert(width) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "table output record width differs from its header",
             ));
         }
-        let (_, written) = self.writer.terminator(&mut self.buffer);
-        self.destination.write_all(&self.buffer[..written])
-    }
-
-    pub(crate) fn flush(&mut self) -> io::Result<()> {
-        self.destination.flush()
+        let (_, written) = writer.writer.terminator(&mut writer.buffer);
+        writer.destination.write_all(&writer.buffer[..written])
     }
 }

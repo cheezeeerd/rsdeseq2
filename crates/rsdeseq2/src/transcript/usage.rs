@@ -8,6 +8,7 @@
 //! the shared effect of the others.
 
 mod gene;
+mod kernels;
 mod reparam;
 mod shared_fit;
 mod summary;
@@ -235,7 +236,8 @@ pub fn differential_usage(
     let outputs = (0..groups.n_groups())
         .into_par_iter()
         .map_init(GeneScratch::default, |scratch, group| {
-            test_gene(input, &effect, groups.members(group), options, scratch)
+            let members = groups.members(group);
+            test_gene(input, &effect, members, options, scratch)
         })
         .collect::<Result<Vec<GeneOutput>, _>>()?;
     summary::assemble(input, groups, outputs)

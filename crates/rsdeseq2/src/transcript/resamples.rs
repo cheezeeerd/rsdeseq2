@@ -98,6 +98,17 @@ pub struct ResampleSummary {
     pub(super) kind: ResampleKind,
 }
 
+/// Welford's update of means and centred sums of squares with the `count`-th
+/// value of each.
+fn update_moments(mean: &mut [f64], squares: &mut [f64], values: &[f64], count: f64) {
+    for ((mean, squares), value) in mean.iter_mut().zip(squares).zip(values) {
+        let before = value - *mean;
+        let after = *mean + before / count;
+        *mean = after;
+        *squares += before * (value - after);
+    }
+}
+
 impl ResampleSummary {
     /// Summarize the resamples of one sample.
     ///
@@ -132,10 +143,12 @@ impl ResampleSummary {
                     resample.len(),
                 ));
             }
-            if let Some(index) = resample
+            let valid = |value: f64| (0.0..=f64::MAX).contains(&value);
+            // Looks at all values, so that it runs on several at once.
+            let all_valid = resample
                 .iter()
-                .position(|value| !value.is_finite() || *value < 0.0)
-            {
+                .fold(true, |valid_so_far, &value| valid_so_far & valid(value));
+            if !all_valid && let Some(index) = resample.iter().position(|&value| !valid(value)) {
                 return Err(DeseqError::InvalidCounts {
                     reason: format!(
                         "resampled count of transcript {index} must be finite and non-negative"
@@ -155,13 +168,7 @@ impl ResampleSummary {
                 }
                 None => resample,
             };
-            // Welford's update of the mean and the centred sum of squares.
-            let count = seen as f64;
-            for ((mean, squares), value) in mean.iter_mut().zip(&mut squares).zip(values) {
-                let before = value - *mean;
-                *mean += before / count;
-                *squares += before * (value - *mean);
-            }
+            update_moments(&mut mean, &mut squares, values, seen as f64);
             Ok(())
         })?;
         if seen < 2 {

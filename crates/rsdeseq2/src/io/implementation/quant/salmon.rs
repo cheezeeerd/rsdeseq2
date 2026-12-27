@@ -1,5 +1,6 @@
 //! Output directories of Salmon.
-use super::{Columns, Quantification, Resamples, invalid_data, read_columns, read_gzip};
+use super::inflate::GzipDoubles;
+use super::{Columns, Names, Resamples, Sample, invalid_data, read_columns, read_gzip};
 use crate::errors::DeseqError;
 use crate::transcript::{ResampleKind, ResampleSource};
 use serde_json::Value;
@@ -15,15 +16,15 @@ pub(super) struct Draws {
     kind: ResampleKind,
 }
 
-pub(super) fn read(directory: &Path) -> Result<Quantification, DeseqError> {
+pub(super) fn read(directory: &Path) -> Result<Sample, DeseqError> {
     let path = directory.join("quant.sf");
     let columns = ["Name", "Length", "EffectiveLength", "NumReads"];
     let Columns { names, values } = read_columns(&path, &std::fs::read(&path)?, &columns)?;
     let [lengths, effective_lengths, counts] =
         <[Vec<f64>; 3]>::try_from(values).map_err(|_| invalid_data(&path, "missing columns"))?;
     let resamples = find_draws(&directory.join(auxiliary_directory(directory)?), &names)?;
-    Ok(Quantification {
-        transcripts: names,
+    Ok(Sample {
+        names,
         lengths,
         effective_lengths,
         counts,
@@ -47,7 +48,7 @@ fn auxiliary_directory(directory: &Path) -> Result<PathBuf, DeseqError> {
     Ok(recorded.unwrap_or_else(|| PathBuf::from("aux_info")))
 }
 
-fn find_draws(auxiliary: &Path, names: &[String]) -> Result<Option<Draws>, DeseqError> {
+fn find_draws(auxiliary: &Path, names: &Names) -> Result<Option<Draws>, DeseqError> {
     let meta = auxiliary.join("meta_info.json");
     if !meta.is_file() {
         return Ok(None);
@@ -72,7 +73,7 @@ fn find_draws(auxiliary: &Path, names: &[String]) -> Result<Option<Draws>, Deseq
     if order.is_file() {
         let text = read_gzip(&order)?;
         let text = String::from_utf8_lossy(&text);
-        if !text.split_whitespace().eq(names.iter().map(String::as_str)) {
+        if !text.split_whitespace().eq(names.iter()) {
             return Err(invalid_data(
                 &order,
                 "resampled transcripts differ from those of quant.sf",
@@ -101,21 +102,14 @@ impl ResampleSource for Draws {
         &mut self,
         visit: &mut dyn FnMut(&[f64]) -> Result<(), DeseqError>,
     ) -> Result<(), DeseqError> {
-        use std::io::Read;
-        let file = std::io::BufReader::new(std::fs::File::open(&self.path)?);
-        let mut reader = flate2::read::MultiGzDecoder::new(file);
-        let mut bytes = vec![0_u8; 8 * self.transcripts];
+        let failed = |error: std::io::Error| invalid_data(&self.path, &error.to_string());
+        let mut reader = GzipDoubles::open(&self.path).map_err(failed)?;
         let mut values = vec![0.0_f64; self.transcripts];
         for _ in 0..self.count {
-            reader
-                .read_exact(&mut bytes)
-                .map_err(|error| invalid_data(&self.path, &error.to_string()))?;
-            for (value, bytes) in values.iter_mut().zip(bytes.as_chunks::<8>().0) {
-                *value = f64::from_le_bytes(*bytes);
-            }
+            reader.read(&mut values).map_err(failed)?;
             visit(&values)?;
         }
-        if reader.read(&mut bytes[..1])? != 0 {
+        if !reader.at_end().map_err(failed)? {
             return Err(invalid_data(
                 &self.path,
                 "more values than num_bootstraps doubles per transcript",
