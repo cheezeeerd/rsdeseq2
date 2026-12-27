@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use rayon::prelude::*;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -123,6 +124,25 @@ fn hash_file(path: &Path) -> Result<(u64, String), DeseqError> {
     Ok((bytes, encoded))
 }
 
+/// Bring a staged file to the disk and describe it.
+fn complete(file: &StagedFile) -> Result<CompletedFile, DeseqError> {
+    OpenOptions::new()
+        .write(true)
+        .open(&file.temporary.0)?
+        .sync_all()?;
+    let (bytes, sha256) = hash_file(&file.temporary.0)?;
+    if bytes == 0 {
+        return Err(DeseqError::UnwrittenOutput {
+            path: file.destination.clone(),
+        });
+    }
+    Ok(CompletedFile {
+        path: file.destination.clone(),
+        bytes,
+        sha256,
+    })
+}
+
 impl OutputTransaction {
     pub(super) fn prepare(
         inputs: &[&mut PathBuf],
@@ -230,24 +250,13 @@ impl OutputTransaction {
         self,
         mut rename: impl FnMut(usize, &Path, &Path) -> std::io::Result<()>,
     ) -> Result<(), DeseqError> {
-        let mut completed = Vec::new();
-        for file in &self.files {
-            OpenOptions::new()
-                .write(true)
-                .open(&file.temporary.0)?
-                .sync_all()?;
-            let (bytes, sha256) = hash_file(&file.temporary.0)?;
-            if bytes == 0 {
-                return Err(DeseqError::UnwrittenOutput {
-                    path: file.destination.clone(),
-                });
-            }
-            completed.push(CompletedFile {
-                path: file.destination.clone(),
-                bytes,
-                sha256,
-            });
-        }
+        let completed = self
+            .files
+            .par_iter()
+            .map(complete)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
         let generation = format!(
             "{}-{}",
             std::process::id(),
