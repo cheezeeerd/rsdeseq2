@@ -39,9 +39,19 @@ pub(super) struct GeneScratch {
     others_nuisance: Vec<f64>,
 }
 
+/// Logarithms of size factors, which all transcripts share. `None` with
+/// factors for each cell.
+pub(super) fn log_size_factors(offsets: Offsets<'_>) -> Option<Vec<f64>> {
+    match offsets {
+        Offsets::PerSample(factors) => Some(factors.iter().map(|factor| factor.ln_p()).collect()),
+        Offsets::PerCell(_) => None,
+    }
+}
+
 pub(super) fn test_gene(
     input: UsageInput<'_>,
     effect: &TestedEffect,
+    log_size_factors: Option<&[f64]>,
     members: &[usize],
     options: &UsageOptions,
     scratch: &mut GeneScratch,
@@ -80,20 +90,19 @@ pub(super) fn test_gene(
         });
     }
     log_offsets.clear();
-    for &row in rows.iter() {
-        let factors = match glm.offsets {
-            Offsets::PerSample(factors) => factors,
-            Offsets::PerCell(factors) => factors.row(row)?,
-        };
-        log_offsets.extend(factors.iter().map(|factor| factor.ln_p()));
+    if let Offsets::PerCell(factors) = glm.offsets {
+        for &row in rows.iter() {
+            log_offsets.extend(factors.row(row)?.iter().map(|factor| factor.ln_p()));
+        }
     }
     let transcripts = rows
         .iter()
-        .zip(log_offsets.chunks_exact(samples))
-        .map(|(&row, log_offsets)| {
+        .enumerate()
+        .map(|(index, &row)| {
             Ok(Transcript {
                 counts: glm.counts.row(row)?,
-                log_offsets,
+                log_offsets: log_size_factors
+                    .unwrap_or_else(|| &log_offsets[index * samples..(index + 1) * samples]),
                 weights: glm.weights.map(|weights| weights.row(row)).transpose()?,
                 dispersion: glm.dispersions[row],
             })

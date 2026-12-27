@@ -54,6 +54,9 @@ pub(super) struct FitScratch {
     border: Vec<f64>,
     score: Vec<f64>,
     block: Vec<f64>,
+    // Per sample of the transcript in hand.
+    residuals: Vec<f64>,
+    curvatures: Vec<f64>,
 }
 
 /// Coefficients in natural logarithms; `nuisance` and `losses` have one row
@@ -130,6 +133,8 @@ impl FitScratch {
         let q = effect.others;
         self.means.resize(transcripts * effect.samples, 0.0);
         self.block.resize(q * q, 0.0);
+        self.residuals.resize(effect.samples, 0.0);
+        self.curvatures.resize(effect.samples, 0.0);
         for values in [&mut self.trial_nuisance, &mut self.border, &mut self.score] {
             values.resize(transcripts * q, 0.0);
         }
@@ -355,32 +360,33 @@ fn reduce(
     let score = &mut scratch.score[index * q..(index + 1) * q];
     let means = &scratch.means[index * samples..(index + 1) * samples];
     let block = &mut scratch.block;
-    let (mut information, mut gradient) = (RIDGE, -RIDGE * fit.shared);
     border.fill(0.0);
     block.fill(0.0);
     for (row, (score, value)) in score.iter_mut().zip(nuisance).enumerate() {
         *score = -RIDGE * value;
         block[row * q + row] = RIDGE;
     }
-    for (sample, &mean) in means.iter().enumerate() {
-        let count = f64::from(transcript.counts[sample]);
-        let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
-        let scale = 1.0 + transcript.dispersion * mean;
-        let residual = weight * (count - mean) / scale;
-        let curvature = weight * (mean / scale) * ((1.0 + transcript.dispersion * count) / scale);
-        let x = effect.tested[sample];
-        information += curvature * x * x;
-        gradient += residual * x;
-        let row = &effect.nuisance[sample * q..(sample + 1) * q];
-        for (i, &left) in row.iter().enumerate() {
-            let weighted = curvature * left;
-            border[i] += weighted * x;
-            score[i] += residual * left;
-            for (target, right) in block[i * q..].iter_mut().zip(&row[..=i]) {
-                *target += weighted * right;
-            }
-        }
+    let (residuals, curvatures) = (&mut scratch.residuals, &mut scratch.curvatures);
+    derivatives(transcript, means, residuals, curvatures);
+    let mut sums = Sums {
+        information: RIDGE,
+        gradient: -RIDGE * fit.shared,
+        border,
+        score,
+        block,
+    };
+    match q {
+        1 => sums.add::<1>(effect, residuals, curvatures),
+        2 => sums.add::<2>(effect, residuals, curvatures),
+        3 => sums.add::<3>(effect, residuals, curvatures),
+        4 => sums.add::<4>(effect, residuals, curvatures),
+        _ => sums.add_any(effect, residuals, curvatures),
     }
+    let Sums {
+        mut information,
+        mut gradient,
+        ..
+    } = sums;
     factor(block, q)?;
     // With A = L L', the products of L^-1 b and L^-1 g give the Schur
     // complement without a second solve.
@@ -410,6 +416,103 @@ fn total_objective(
         .iter()
         .map(|&index| objective(effect, transcripts, index, shared, nuisance, means))
         .sum()
+}
+
+/// Weighted first and negative second derivatives of the log likelihood of each
+/// sample in its linear predictor.
+fn derivatives(
+    transcript: &Transcript<'_>,
+    means: &[f64],
+    residuals: &mut [f64],
+    curvatures: &mut [f64],
+) {
+    let dispersion = transcript.dispersion;
+    let cells = transcript.counts.iter().zip(means);
+    let targets = residuals.iter_mut().zip(curvatures);
+    match transcript.weights {
+        None => {
+            for ((&count, &mean), (residual, curvature)) in cells.zip(targets) {
+                let count = f64::from(count);
+                let scale = 1.0 + dispersion * mean;
+                *residual = (count - mean) / scale;
+                *curvature = (mean / scale) * ((1.0 + dispersion * count) / scale);
+            }
+        }
+        Some(weights) => {
+            for (((&count, &mean), &weight), (residual, curvature)) in
+                cells.zip(weights).zip(targets)
+            {
+                let count = f64::from(count);
+                let scale = 1.0 + dispersion * mean;
+                *residual = weight * (count - mean) / scale;
+                *curvature = weight * (mean / scale) * ((1.0 + dispersion * count) / scale);
+            }
+        }
+    }
+}
+
+/// Information and score of a transcript, summed over the samples.
+struct Sums<'a> {
+    information: f64,
+    gradient: f64,
+    border: &'a mut [f64],
+    score: &'a mut [f64],
+    block: &'a mut [f64],
+}
+
+impl Sums<'_> {
+    /// Add all samples for a design with `Q` other coefficients.
+    fn add<const Q: usize>(
+        &mut self,
+        effect: &TestedEffect,
+        residuals: &[f64],
+        curvatures: &[f64],
+    ) {
+        let (Some(border), Some(score)) = (
+            self.border.first_chunk_mut::<Q>(),
+            self.score.first_chunk_mut::<Q>(),
+        ) else {
+            return;
+        };
+        let (rows, _) = effect.nuisance.as_chunks::<Q>();
+        let (block, _) = self.block.as_chunks_mut::<Q>();
+        for (((&residual, &curvature), &x), row) in residuals
+            .iter()
+            .zip(curvatures)
+            .zip(&effect.tested)
+            .zip(rows)
+        {
+            self.information += curvature * x * x;
+            self.gradient += residual * x;
+            for i in 0..Q {
+                score[i] += residual * row[i];
+                border[i] += curvature * row[i] * x;
+            }
+            for (i, target) in block.iter_mut().enumerate() {
+                for j in 0..=i {
+                    target[j] += curvature * row[i] * row[j];
+                }
+            }
+        }
+    }
+
+    fn add_any(&mut self, effect: &TestedEffect, residuals: &[f64], curvatures: &[f64]) {
+        let q = effect.others;
+        for (sample, (&residual, &curvature)) in residuals.iter().zip(curvatures).enumerate() {
+            let x = effect.tested[sample];
+            self.information += curvature * x * x;
+            self.gradient += residual * x;
+            let row = &effect.nuisance[sample * q..(sample + 1) * q];
+            for (i, &left) in row.iter().enumerate() {
+                let weighted = curvature * left;
+                self.border[i] += weighted * x;
+                self.score[i] += residual * left;
+                for (target, right) in self.block[i * q..].iter_mut().zip(&row[..=i]) {
+                    *target += weighted * right;
+                }
+            }
+        }
+    }
 }
 
 /// Means of a transcript at the given coefficients.
@@ -473,26 +576,33 @@ fn ridge(shared: f64, nuisance: &[f64]) -> f64 {
 /// Half deviance of a transcript at its means.
 fn loss(effect: &TestedEffect, transcript: &Transcript<'_>, index: usize, means: &[f64]) -> f64 {
     let samples = effect.samples;
-    means[index * samples..(index + 1) * samples]
-        .iter()
-        .enumerate()
-        .map(|(sample, &mean)| {
-            let weight = transcript.weights.map_or(1.0, |weights| weights[sample]);
-            if weight > 0.0 {
-                let count = f64::from(transcript.counts[sample]);
-                weight * half_deviance(count, mean, transcript.dispersion)
-            } else {
-                0.0
-            }
-        })
-        .sum()
+    let means = &means[index * samples..(index + 1) * samples];
+    let (dispersion, size) = (transcript.dispersion, transcript.dispersion.recip());
+    let cells = transcript.counts.iter().zip(means);
+    match transcript.weights {
+        None => cells
+            .map(|(&count, &mean)| half_deviance(f64::from(count), mean, dispersion, size))
+            .sum(),
+        Some(weights) => cells
+            .zip(weights)
+            .map(|((&count, &mean), &weight)| {
+                if weight > 0.0 {
+                    weight * half_deviance(f64::from(count), mean, dispersion, size)
+                } else {
+                    0.0
+                }
+            })
+            .sum(),
+    }
 }
 
-/// Log likelihood of a perfect fit minus that at `mean`.
+/// Log likelihood of a perfect fit minus that at `mean`; `size` is the inverse
+/// of the dispersion.
 ///
 /// Both logarithms are taken of ratios to the perfect fit, so the difference
 /// of two values keeps its precision for large counts.
-pub(super) fn half_deviance(count: f64, mean: f64, dispersion: f64) -> f64 {
+#[inline]
+fn half_deviance(count: f64, mean: f64, dispersion: f64, size: f64) -> f64 {
     if count == 0.0 {
         return (dispersion * mean).ln_1p_p() / dispersion;
     }
@@ -502,7 +612,7 @@ pub(super) fn half_deviance(count: f64, mean: f64, dispersion: f64) -> f64 {
     } else {
         (distance / count).ln_1p_p()
     };
-    (count + dispersion.recip()) * (dispersion * distance / (1.0 + dispersion * count)).ln_1p_p()
+    (count + size) * (dispersion * distance / (1.0 + dispersion * count)).ln_1p_p()
         - count * log_ratio
 }
 
@@ -561,7 +671,8 @@ mod tests {
                 for (a, b) in [(0.2, 3.0), (45.0, 38.0), (3000.0, 3100.0)] {
                     let expected = value(a) - value(b);
                     let y = f64::from(count);
-                    let actual = half_deviance(y, b, dispersion) - half_deviance(y, a, dispersion);
+                    let actual = half_deviance(y, b, dispersion, dispersion.recip())
+                        - half_deviance(y, a, dispersion, dispersion.recip());
                     let scale = value(a).abs().max(value(b).abs()).max(1.0);
                     // The likelihood itself loses digits at tiny dispersions.
                     let bound = if dispersion < 1e-6 { 1e-6 } else { 1e-11 };
@@ -572,7 +683,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(half_deviance(5.0, 5.0, 0.1), 0.0);
+        assert_eq!(half_deviance(5.0, 5.0, 0.1, 10.0), 0.0);
     }
 
     #[test]
