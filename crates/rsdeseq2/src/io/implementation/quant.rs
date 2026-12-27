@@ -379,7 +379,7 @@ pub fn fuzz_quantification(directory: &Path, data: &[u8]) {
             let _ = sample.resample_summary(None);
         }
     };
-    match kind % 5 {
+    match kind % 6 {
         0 if write("k/abundance.tsv") => {
             read(&directory.join("k"), QuantificationTool::Kallisto);
         }
@@ -391,6 +391,16 @@ pub fn fuzz_quantification(directory: &Path, data: &[u8]) {
             &directory.join("isoforms.results"),
             QuantificationTool::Rsem { gibbs_samples: 10 },
         ),
+        5 if write("b/aux_info/bootstrap/bootstraps.gz") => {
+            let sample = directory.join("b");
+            let header = "Name\tLength\tEffectiveLength\tNumReads\n";
+            let info = r#"{"num_bootstraps": 2, "samp_type": "gibbs"}"#;
+            if std::fs::write(sample.join("quant.sf"), format!("{header}t1\t9\t9\t1\n")).is_ok()
+                && std::fs::write(sample.join("aux_info/meta_info.json"), info).is_ok()
+            {
+                read(&sample, QuantificationTool::Salmon);
+            }
+        }
         4 if write("map.tsv") => {
             let names = ["t1".to_string()];
             let _ = read_transcript_genes_tsv(directory.join("map.tsv"), &names);

@@ -2,10 +2,13 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
-## Unreleased
+## 0.14.0
 
-- Faster at the same results: the usage tests, and reading quantifications with
-  `rsdeseq2 transcripts`, which also needs less memory. Every table is byte-identical.
+- Faster: `rsdeseq2 transcripts` and the differential usage tests, in the command
+  line, the library and R. `transcripts` also needs less memory.
+- Usage statistics are calculated from differences of coefficients and are more precise.
+  They change by 1e-11 or less. All other results are bit-identical.
+- The `quantification` feature, part of `cli`, adds the dependency `fdeflate`.
 
 ## 0.13.0
 

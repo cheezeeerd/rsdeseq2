@@ -377,9 +377,14 @@ pub(super) fn fit_shared_effect(
             let mut step = 1.0_f64;
             let accepted = loop {
                 for &index in active {
-                    for column in index * q..(index + 1) * q {
-                        trial_nuisance[column] = fit.nuisance[column]
-                            + step * (scratch.score[column] - scratch.border[column] * change);
+                    let columns = index * q..(index + 1) * q;
+                    let steps = scratch.score[columns.clone()]
+                        .iter()
+                        .zip(&scratch.border[columns.clone()])
+                        .map(|(score, border)| score - border * change);
+                    let values = fit.nuisance[columns.clone()].iter().zip(steps);
+                    for (trial, (value, own)) in trial_nuisance[columns].iter_mut().zip(values) {
+                        *trial = value + step * own;
                     }
                 }
                 let shared = fit.shared + step * change;

@@ -92,7 +92,7 @@ tested: `noGene`, `notFitted` (no counts or no dispersion), `singleTranscript` o
 | Default gene length | Abundance-weighted, as `gene.length = "tximport"` | `"moderate"` |
 
 P-values therefore differ. In simulations both hold their error rates; with three samples per group rsdeseq2 is
-slightly more conservative. [Comparison](reports/transcripts-0.13.0.md)
+slightly more conservative. [Comparison](reports/transcripts-0.14.0.md)
 
 The usage test has no outlier masking or replacement. If `DESeq()` replaced outlier counts, the R
 function refits the original counts first; the command always uses them. Check a

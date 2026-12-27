@@ -2,7 +2,7 @@
 
 The Rust crate, CLI and R package use the same analysis pipeline and the
 same defaults, including Cook's outlier replacement and refitting.
-[0.13.0 release notes](releases/0.13.0.md)
+[0.14.0 release notes](releases/0.14.0.md)
 · [Supported workflows](native-supported-contract.md)
 · [Provenance ledger](provenance/ledger.md)
 
@@ -31,7 +31,7 @@ dispersion, coefficients and trend fitting. [Dispersion](reports/precision-dispe
 
 Transcript-level analysis has edgeR 5.0.1 as its reference for overdispersions and
 usage statistics. [Guide](transcripts.md)
-· [Comparison with edgeR](reports/transcripts-0.13.0.md)
+· [Comparison with edgeR](reports/transcripts-0.14.0.md)
 
 The typed pipeline shares fit stages between the original analysis
 and Cook's replacement. [Pipeline design](design/pipeline.md)

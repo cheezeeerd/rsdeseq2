@@ -1,3 +1,8 @@
+# rsdeseq2 0.14.0
+
+* `differentialUsageRust()` is several times faster and more precise. Its statistics
+  change by 1e-11 or less; no other result changes.
+
 # rsdeseq2 0.13.0
 
 * `DESeq()`, `vst()`, `varianceStabilizingTransformation()` and `rlog()` now use the
