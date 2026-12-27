@@ -2,6 +2,11 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## Unreleased
+
+- Faster at the same results: the usage tests, and reading quantifications with
+  `rsdeseq2 transcripts`, which also needs less memory. Every table is byte-identical.
+
 ## 0.13.0
 
 - New: transcript-level analysis. `rsdeseq2 transcripts` reads kallisto,

@@ -455,9 +455,7 @@ impl Sums<'_> {
         let mut block = [[0.0; Q]; Q];
         border.copy_from_slice(self.border);
         score.copy_from_slice(self.score);
-        for (target, row) in block.iter_mut().zip(self.block.chunks_exact(Q)) {
-            target.copy_from_slice(row);
-        }
+        block.as_flattened_mut().copy_from_slice(self.block);
         for (((&residual, &curvature), &x), row) in residuals
             .iter()
             .zip(curvatures)
@@ -762,5 +760,90 @@ mod tests {
             assert!((back - expected).abs() < 1e-14);
         }
         assert!(factor(&mut [0.0], 1).is_none());
+    }
+
+    /// Deterministic values in (0, 1).
+    fn values(seed: u64) -> impl FnMut() -> f64 {
+        let mut state = seed;
+        move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as f64 / (1_u64 << 31) as f64
+        }
+    }
+
+    #[test]
+    fn fixed_and_general_sizes_reduce_alike() {
+        const SAMPLES: usize = 12;
+        for q in 1..=4 {
+            let mut next = values(q as u64);
+            let rows = (0..SAMPLES * (q + 1)).map(|_| next()).collect();
+            let design =
+                crate::design::DesignMatrix::from_row_major(SAMPLES, q + 1, rows, None).unwrap();
+            let mut contrast = vec![0.0; q + 1];
+            contrast[0] = 1.0;
+            let effect = TestedEffect::new(&design, &contrast).unwrap();
+            let residuals = (0..SAMPLES).map(|_| next() - 0.5).collect::<Vec<_>>();
+            let curvatures = (0..SAMPLES).map(|_| next()).collect::<Vec<_>>();
+            let run = |fixed: bool| {
+                let (mut border, mut score) = (vec![0.0; q], vec![0.1; q]);
+                let mut block = vec![0.0; q * q];
+                for index in 0..q {
+                    block[index * q + index] = RIDGE;
+                }
+                let sums = Sums {
+                    information: RIDGE,
+                    gradient: 0.3,
+                    border: &mut border,
+                    score: &mut score,
+                    block: &mut block,
+                };
+                let reduced = match (fixed, q) {
+                    (true, 1) => sums.reduce::<1>(&effect, &residuals, &curvatures),
+                    (true, 2) => sums.reduce::<2>(&effect, &residuals, &curvatures),
+                    (true, 3) => sums.reduce::<3>(&effect, &residuals, &curvatures),
+                    (true, 4) => sums.reduce::<4>(&effect, &residuals, &curvatures),
+                    _ => sums.reduce_any(&effect, &residuals, &curvatures),
+                }
+                .unwrap();
+                (
+                    [reduced.information, reduced.gradient, reduced.decrement],
+                    border,
+                    score,
+                )
+            };
+            assert_eq!(run(true), run(false), "{q}");
+        }
+    }
+
+    #[test]
+    fn unchecked_steps_go_downhill() {
+        // One sample, one coefficient: the least favourable case of the bound.
+        let loss = |count: f64, dispersion: f64, predictor: f64| {
+            (count + dispersion.recip()) * (dispersion * predictor.exp()).ln_1p()
+                - count * predictor
+        };
+        let mut next = values(9);
+        let mut checked = 0;
+        for _ in 0..200_000 {
+            let count = (next() * 9.0).exp().floor() - 1.0;
+            let dispersion = (next() * 14.0 - 11.0).exp();
+            let predictor = next() * 16.0 - 6.0;
+            let mean = predictor.exp();
+            let scale = 1.0 + dispersion * mean;
+            let step =
+                (count - mean) / scale / ((mean / scale) * ((1.0 + dispersion * count) / scale));
+            if step.abs() <= DOWNHILL_CHANGE && step.abs() > 1e-3 {
+                checked += 1;
+                let before = loss(count, dispersion, predictor);
+                let after = loss(count, dispersion, predictor + step);
+                assert!(
+                    after <= before + 1e-12 * before.abs(),
+                    "{count} {dispersion} {predictor}"
+                );
+            }
+        }
+        assert!(checked > 10_000);
     }
 }

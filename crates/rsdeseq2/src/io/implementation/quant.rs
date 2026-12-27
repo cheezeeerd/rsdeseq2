@@ -418,6 +418,20 @@ mod tests {
     }
 
     #[test]
+    fn names_keep_their_boundaries() {
+        let names = |list: &[&str]| {
+            let mut names = Names::default();
+            list.iter().for_each(|name| names.push(name));
+            names
+        };
+        let kept = names(&["tx1", "", "tx\u{e9}2"]);
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept.to_strings(), ["tx1", "", "tx\u{e9}2"]);
+        assert_ne!(names(&["ab", "c"]), names(&["a", "bc"]));
+        assert_eq!(names(&[]).iter().count(), 0);
+    }
+
+    #[test]
     fn gene_maps_are_checked() {
         let directory = scratch("map");
         let path = directory.join("map.tsv");

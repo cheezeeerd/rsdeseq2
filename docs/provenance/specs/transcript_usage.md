@@ -61,7 +61,11 @@ dg[t] = A[t]^-1 h[t] - A[t]^-1 b[t] de.
 ```
 
 A step costs time in proportion to `n`. Steps are halved while the objective
-rises. When the Newton decrement is below `1e-10`, one full step ends the fit;
+rises. A full step that changes no linear predictor by more than 1 is taken
+without calculating the objective. The third derivative of a sample's loss in
+its predictor never exceeds the second, so a change of at most `r` lets the
+curvature grow by at most `exp(r)`, and the step with decrement `d` changes the
+objective by at most `d ((exp(r) - r - 1) / r^2 - 1)`, negative up to `r = 1.79`. When the Newton decrement is below `1e-10`, one full step ends the fit;
 its gain of half the decrement is added without another pass over the samples.
 The fit fails after 100 steps, and the gene is then marked `notConverged`.
 
