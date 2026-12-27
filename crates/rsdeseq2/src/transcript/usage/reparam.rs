@@ -15,6 +15,9 @@ pub(super) struct TestedEffect {
     pub(super) tested: Vec<f64>,
     /// Other columns, one row per sample.
     pub(super) nuisance: Vec<f64>,
+    /// Largest absolute value of `tested` and of each column of `nuisance`.
+    pub(super) tested_limit: f64,
+    pub(super) nuisance_limits: Vec<f64>,
     contrast: Vec<f64>,
     pivot: usize,
 }
@@ -61,9 +64,17 @@ impl TestedEffect {
                 }
             }
         }
+        let others = coefficients - 1;
+        let limit = |values: &mut dyn Iterator<Item = &f64>| {
+            values.fold(0.0_f64, |largest, value| largest.max(value.abs()))
+        };
         Ok(Self {
+            tested_limit: limit(&mut tested.iter()),
+            nuisance_limits: (0..others)
+                .map(|column| limit(&mut nuisance.iter().skip(column).step_by(others)))
+                .collect(),
             samples,
-            others: coefficients - 1,
+            others,
             tested,
             nuisance,
             contrast: contrast.to_vec(),

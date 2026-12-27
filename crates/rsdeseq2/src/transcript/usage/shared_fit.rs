@@ -16,6 +16,17 @@ const RIDGE: f64 = 1e-6 / (std::f64::consts::LN_2 * std::f64::consts::LN_2);
 /// one more full step ends the fit. The error then left is of its square.
 const LAST_STEP: f64 = 1e-10;
 
+/// Largest change of a linear predictor for which a full Newton step needs no
+/// check that it goes downhill.
+///
+/// The third derivative of a sample's loss in its predictor is `1 - 2p` times
+/// the second, with `p = dispersion mean / (1 + dispersion mean)`, so it is
+/// never the larger one. If no predictor changes by more than `r`, the
+/// curvature grows by at most `exp(r)`, and a full step with decrement `d`
+/// changes the objective by at most `d ((exp(r) - r - 1) / r^2 - 1)`, which is
+/// negative up to `r = 1.79`.
+const DOWNHILL_CHANGE: f64 = 1.0;
+
 /// One transcript's data.
 #[derive(Clone, Copy)]
 pub(super) struct Transcript<'a> {
@@ -71,7 +82,6 @@ pub(super) struct FirstStep {
     reduced: Vec<Reduced>,
     border: Vec<f64>,
     score: Vec<f64>,
-    objectives: Vec<f64>,
     /// Half deviance of each transcript at the common solution.
     pub(super) losses: Vec<f64>,
 }
@@ -86,17 +96,16 @@ impl FirstStep {
     ) -> Option<()> {
         scratch.resize(effect, transcripts.len());
         self.reduced.clear();
-        self.objectives.clear();
         self.losses.clear();
         for index in 0..transcripts.len() {
-            self.objectives.push(objective(
+            fill_means(
                 effect,
                 transcripts,
                 index,
                 fit.shared,
                 fit.nuisance,
                 &mut scratch.means,
-            ));
+            );
             self.losses
                 .push(loss(effect, &transcripts[index], index, &scratch.means));
             self.reduced
@@ -134,28 +143,31 @@ pub(super) fn fit_shared_effect(
 ) -> Option<Optimum> {
     let q = effect.others;
     scratch.resize(effect, transcripts.len());
-    let mut current = match first {
+    match first {
         Some(first) => {
             for &index in active {
                 let columns = index * q..(index + 1) * q;
                 scratch.border[columns.clone()].copy_from_slice(&first.border[columns.clone()]);
                 scratch.score[columns.clone()].copy_from_slice(&first.score[columns]);
             }
-            active.iter().map(|&index| first.objectives[index]).sum()
         }
-        None => total_objective(
-            effect,
-            transcripts,
-            active,
-            fit.shared,
-            fit.nuisance,
-            &mut scratch.means,
-        ),
-    };
+        None => {
+            for &index in active {
+                fill_means(
+                    effect,
+                    transcripts,
+                    index,
+                    fit.shared,
+                    fit.nuisance,
+                    &mut scratch.means,
+                );
+            }
+        }
+    }
+    // Objective at the current coefficients, calculated only for steps that
+    // may go uphill.
+    let mut current = None;
     for iteration in 0..max_iterations {
-        if !current.is_finite() {
-            return None;
-        }
         let mut sum = Reduced::default();
         for &index in active {
             let part = match first {
@@ -198,6 +210,47 @@ pub(super) fn fit_shared_effect(
                 loss: before - 0.5 * decrement - penalty,
             });
         }
+        if largest_change(effect, active, change, scratch) <= DOWNHILL_CHANGE {
+            fit.shared += change;
+            for &index in active {
+                for column in index * q..(index + 1) * q {
+                    fit.nuisance[column] += scratch.score[column] - scratch.border[column] * change;
+                }
+                fill_means(
+                    effect,
+                    transcripts,
+                    index,
+                    fit.shared,
+                    fit.nuisance,
+                    &mut scratch.means,
+                );
+            }
+            current = None;
+            if last {
+                return Some(at_means(
+                    effect,
+                    transcripts,
+                    active,
+                    sum.information,
+                    scratch,
+                ));
+            }
+            continue;
+        }
+        let start = match current {
+            Some(value) => value,
+            None => total_objective(
+                effect,
+                transcripts,
+                active,
+                fit.shared,
+                fit.nuisance,
+                &mut scratch.means,
+            ),
+        };
+        if !start.is_finite() {
+            return None;
+        }
         let mut step = 1.0_f64;
         loop {
             for &index in active {
@@ -216,14 +269,14 @@ pub(super) fn fit_shared_effect(
                 &mut scratch.means,
             );
             // Near the solution the gain is below the rounding of the sum.
-            let rounding = 1e-13 * current.abs().max(1.0);
-            if trial.is_finite() && (last || trial <= current + rounding) {
+            let rounding = 1e-13 * start.abs().max(1.0);
+            if trial.is_finite() && (last || trial <= start + rounding) {
                 for &index in active {
                     let columns = index * q..(index + 1) * q;
                     fit.nuisance[columns.clone()].copy_from_slice(&scratch.trial_nuisance[columns]);
                 }
                 fit.shared = shared;
-                current = trial;
+                current = Some(trial);
                 break;
             }
             step *= 0.5;
@@ -232,16 +285,58 @@ pub(super) fn fit_shared_effect(
             }
         }
         if last {
-            let losses = active
-                .iter()
-                .map(|&index| loss(effect, &transcripts[index], index, &scratch.means));
-            return Some(Optimum {
-                information: sum.information,
-                loss: losses.sum(),
-            });
+            return Some(at_means(
+                effect,
+                transcripts,
+                active,
+                sum.information,
+                scratch,
+            ));
         }
     }
     None
+}
+
+fn at_means(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    active: &[usize],
+    information: f64,
+    scratch: &FitScratch,
+) -> Optimum {
+    let losses = active
+        .iter()
+        .map(|&index| loss(effect, &transcripts[index], index, &scratch.means));
+    Optimum {
+        information,
+        loss: losses.sum(),
+    }
+}
+
+/// Bound on the change of any linear predictor in a full step.
+fn largest_change(
+    effect: &TestedEffect,
+    active: &[usize],
+    change: f64,
+    scratch: &FitScratch,
+) -> f64 {
+    let q = effect.others;
+    let mut largest = 0.0_f64;
+    for &index in active {
+        let columns = index * q..(index + 1) * q;
+        let others = scratch.score[columns.clone()]
+            .iter()
+            .zip(&scratch.border[columns])
+            .zip(&effect.nuisance_limits)
+            .map(|((score, border), limit)| (score - border * change).abs() * limit)
+            .sum::<f64>();
+        // A missing value must not pass as a small change.
+        if others.is_nan() {
+            return f64::INFINITY;
+        }
+        largest = largest.max(others);
+    }
+    largest + change.abs() * effect.tested_limit
 }
 
 /// Eliminate a transcript's own coefficients from the Newton system.
@@ -317,6 +412,27 @@ fn total_objective(
         .iter()
         .map(|&index| objective(effect, transcripts, index, shared, nuisance, means))
         .sum()
+}
+
+/// Means of a transcript at the given coefficients.
+fn fill_means(
+    effect: &TestedEffect,
+    transcripts: &[Transcript<'_>],
+    index: usize,
+    shared: f64,
+    nuisance: &[f64],
+    means: &mut [f64],
+) {
+    let (q, samples) = (effect.others, effect.samples);
+    let nuisance = &nuisance[index * q..(index + 1) * q];
+    let means = &mut means[index * samples..(index + 1) * samples];
+    for (sample, mean) in means.iter_mut().enumerate() {
+        let row = &effect.nuisance[sample * q..(sample + 1) * q];
+        let predictor = transcripts[index].log_offsets[sample]
+            + effect.tested[sample] * shared
+            + dot(row, nuisance);
+        *mean = predictor.exp_p();
+    }
 }
 
 /// Penalized negative log likelihood of a transcript without the terms that do
