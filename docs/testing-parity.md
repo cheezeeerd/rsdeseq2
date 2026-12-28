@@ -7,6 +7,14 @@ wrapped runs check interface equality.
 
 ## Validation status
 
+### 0.14.2 validation
+
+| Check | Result |
+| --- | --- |
+| Portable golden replay | Compatible and Converged fields identical to 0.14.1's |
+| Default and local trends, `vst` and `--precision converged` on simulated counts | Tables byte-identical to 0.14.1's, with the same time and memory |
+| Local trend with a span of 0.5, 2,000 and 8,000 genes | Values bit-identical, evaluated 2.3 times faster |
+
 ### 0.14.1 validation
 
 | Check | Result |

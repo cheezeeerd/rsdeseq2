@@ -2,6 +2,12 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## 0.14.2
+
+- Local dispersion trends with a span or degree other than the default, available in the
+  library, are about twice as fast to evaluate.
+- Requires `rcompat-locfit` 0.2.1 and `rcompat-lbfgsb` 0.3.2. All results are bit-identical.
+
 ## 0.14.1
 
 - The README has the downloads and install commands at the top.
