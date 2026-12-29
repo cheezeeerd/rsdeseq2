@@ -2,6 +2,12 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## Unreleased
+
+- The CLI and the `io` alignment helpers now reject repeated sample or gene
+  names when matching tables. A repeated name in the counts could use the
+  same input twice and leave another row or column unused.
+
 ## 0.14.2
 
 - Local dispersion trends with a span or degree other than the default, available in the
