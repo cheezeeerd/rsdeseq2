@@ -6,6 +6,8 @@ Public API and user-visible behaviour changes. Version notes live in [docs/relea
 
 - Read TSV headers consistently when the first read splits or ends at a
   UTF-8 byte order mark.
+- Report the first physical line of a malformed TSV record, including after
+  blank lines, multiline fields and Windows line endings.
 
 ## 0.14.2
 

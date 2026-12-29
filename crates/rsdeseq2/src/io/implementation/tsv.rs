@@ -40,6 +40,8 @@ struct Records {
     data: Vec<u8>,
     fields: Vec<usize>,
     width: Option<usize>,
+    line: u64,
+    after_cr: bool,
 }
 
 impl<R: Read> TsvReader<R> {
@@ -51,6 +53,8 @@ impl<R: Read> TsvReader<R> {
                 data: vec![0; 512],
                 fields: vec![0; 32],
                 width: None,
+                line: 1,
+                after_cr: false,
             },
         }
     }
@@ -72,15 +76,46 @@ impl<R: Read> TsvReader<R> {
 
 impl Records {
     fn read(&mut self, mut source: impl BufRead) -> Result<Option<Record<'_>>, DeseqError> {
-        let line = self.parser.line();
+        let mut start = None;
         let mut nbytes = 0;
         let mut nfields = 0;
         loop {
+            let input = source.fill_buf()?;
             let (status, consumed, produced, fields) = self.parser.read_record(
-                source.fill_buf()?,
+                input,
                 &mut self.data[nbytes..],
                 &mut self.fields[nfields..],
             );
+            // csv-core skips blank lines before the record and counts LF only.
+            // Keep the first physical line, even if a quoted cell spans several.
+            let mut bytes = &input[..consumed];
+            if self.line == 1 && start.is_none() {
+                bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+            }
+            if self.after_cr && bytes.starts_with(b"\n") {
+                bytes = &bytes[1..];
+                self.after_cr = false;
+            }
+            // A complete unquoted record uses one delimiter per field.
+            if status == ReadRecordResult::Record
+                && start.is_none()
+                && bytes.len() == produced + fields
+            {
+                start = Some(self.line);
+                self.line += 1;
+                self.after_cr = bytes.ends_with(b"\r");
+            } else {
+                for &byte in bytes {
+                    match byte {
+                        b'\r' => self.line += 1,
+                        b'\n' => self.line += u64::from(!self.after_cr),
+                        _ => {
+                            start.get_or_insert(self.line);
+                        }
+                    }
+                    self.after_cr = byte == b'\r';
+                }
+            }
             source.consume(consumed);
             nbytes += produced;
             nfields += fields;
@@ -93,6 +128,7 @@ impl Records {
             }
         }
 
+        let line = start.unwrap_or(self.line);
         let expected = *self.width.get_or_insert(nfields);
         if expected != nfields {
             return Err(DeseqError::InvalidTableWidth {

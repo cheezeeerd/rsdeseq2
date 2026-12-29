@@ -140,3 +140,23 @@ fn a_split_utf8_bom_does_not_change_the_header_or_end_the_table() {
         );
     }
 }
+
+#[test]
+fn malformed_records_report_their_first_physical_line() {
+    use std::io::Read;
+
+    for newline in ["\n", "\r\n", "\r"] {
+        let table = format!(
+            "row\tx\ty{newline}\"a{newline}b\"\t1\t2{newline}{newline}\"c{newline}d\"\t3{newline}"
+        );
+        std::assert_matches!(
+            read_labeled_design_matrix_tsv_from_reader(table.as_bytes()),
+            Err(DeseqError::InvalidTableWidth { line: 5, .. })
+        );
+    }
+    let split = b"row\tx\r\na\t1\r".as_slice().chain(&b"\n\xff\t1"[..]);
+    std::assert_matches!(
+        read_labeled_design_matrix_tsv_from_reader(split),
+        Err(DeseqError::InvalidTableEncoding { line: 3 })
+    );
+}
