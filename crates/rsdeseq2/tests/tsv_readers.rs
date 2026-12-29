@@ -125,3 +125,18 @@ fn quoted_records_cross_buffer_boundaries_and_validate_field_encoding() {
         Err(DeseqError::InvalidTableEncoding { line: 2 })
     );
 }
+
+#[test]
+fn a_split_utf8_bom_does_not_change_the_header_or_end_the_table() {
+    use std::io::Read;
+
+    let table = b"\xef\xbb\xbf\"row\tlabel\"\tintercept\r\ns1\t1\r\n";
+    let expected = read_labeled_design_matrix_tsv_from_reader(&table[..]).unwrap();
+    for first in 1..=4 {
+        let input = table[..first].chain(&table[first..]);
+        assert_eq!(
+            read_labeled_design_matrix_tsv_from_reader(input).unwrap(),
+            expected
+        );
+    }
+}

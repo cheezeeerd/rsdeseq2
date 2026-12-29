@@ -32,6 +32,10 @@ impl<'a> Record<'a> {
 
 pub(super) struct TsvReader<R> {
     source: BufReader<R>,
+    records: Records,
+}
+
+struct Records {
     parser: csv_core::Reader,
     data: Vec<u8>,
     fields: Vec<usize>,
@@ -42,24 +46,42 @@ impl<R: Read> TsvReader<R> {
     pub(super) fn new(source: R) -> Self {
         Self {
             source: BufReader::new(source),
-            parser: csv_core::ReaderBuilder::new().delimiter(b'\t').build(),
-            data: vec![0; 512],
-            fields: vec![0; 32],
-            width: None,
+            records: Records {
+                parser: csv_core::ReaderBuilder::new().delimiter(b'\t').build(),
+                data: vec![0; 512],
+                fields: vec![0; 32],
+                width: None,
+            },
         }
     }
 
     pub(super) fn next_record(&mut self) -> Result<Option<Record<'_>>, DeseqError> {
+        if self.records.width.is_none() {
+            let first = self.source.fill_buf()?;
+            if !first.is_empty() && b"\xef\xbb\xbf".starts_with(first) {
+                // csv-core needs the whole UTF-8 BOM and one more byte.
+                // With only the BOM in the first slice it reports EOF.
+                let mut prefix = Vec::new();
+                self.source.by_ref().take(4).read_to_end(&mut prefix)?;
+                return self.records.read(prefix.as_slice().chain(&mut self.source));
+            }
+        }
+        self.records.read(&mut self.source)
+    }
+}
+
+impl Records {
+    fn read(&mut self, mut source: impl BufRead) -> Result<Option<Record<'_>>, DeseqError> {
         let line = self.parser.line();
         let mut nbytes = 0;
         let mut nfields = 0;
         loop {
             let (status, consumed, produced, fields) = self.parser.read_record(
-                self.source.fill_buf()?,
+                source.fill_buf()?,
                 &mut self.data[nbytes..],
                 &mut self.fields[nfields..],
             );
-            self.source.consume(consumed);
+            source.consume(consumed);
             nbytes += produced;
             nfields += fields;
             match status {

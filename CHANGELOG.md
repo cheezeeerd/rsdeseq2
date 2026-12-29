@@ -2,6 +2,11 @@
 
 Public API and user-visible behaviour changes. Version notes live in [docs/releases](docs/releases/).
 
+## Unreleased
+
+- Read TSV headers consistently when the first read splits or ends at a
+  UTF-8 byte order mark.
+
 ## 0.14.2
 
 - Local dispersion trends with a span or degree other than the default, available in the
